@@ -1,25 +1,63 @@
 {
   "expo": {
-    "name": "fucha-ios",
-    "slug": "fucha-ios",
+    "name": "Grand Favor",
+    "slug": "grand-favor",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#1e1e2c",
     "ios": {
-      "supportsTablet": true
-    },
-    "android": {
-      "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+      "supportsTablet": false,
+      "bundleIdentifier": "app.grandfavor.ios",
+      "config": {
+        "usesNonExemptEncryption": false
       },
-      "predictiveBackGestureEnabled": false
+      "infoPlist": {
+        "CFBundleDevelopmentRegion": "pl",
+        "CFBundleLocalizations": [
+          "pl"
+        ]
+      }
     },
-    "web": {
-      "favicon": "./assets/favicon.png"
-    }
+    "plugins": [
+      "@maplibre/maplibre-react-native",
+      "expo-asset",
+      "expo-sqlite",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-blank.png",
+          "imageWidth": 100,
+          "backgroundColor": "#1e1e2c"
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Grand Favor pokazuje, jak daleko masz do zadań, i przypomina o nich, gdy jesteś blisko.",
+          "locationAlwaysAndWhenInUsePermission": "Grand Favor pokazuje, jak daleko masz do zadań, i przypomina o nich, gdy jesteś blisko.",
+          "locationAlwaysPermission": "Grand Favor pokazuje, jak daleko masz do zadań, i przypomina o nich, gdy jesteś blisko.",
+          "motionUsagePermission": false,
+          "locationFullAccuracyPermission": false
+        }
+      ],
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "./node_modules/@expo-google-fonts/bebas-neue/400Regular/BebasNeue_400Regular.ttf"
+          ]
+        }
+      ],
+      "expo-router",
+      [
+        "expo-notifications",
+        {
+          "enableRemoteNotifications": false
+        }
+      ]
+    ],
+    "scheme": "grandfavor"
   }
 }

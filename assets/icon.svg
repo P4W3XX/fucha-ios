@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="sky" x1="0.15" y1="1" x2="0.85" y2="0"><stop offset="0" stop-color="#2e1d45"/><stop offset="0.5" stop-color="#5e3568"/><stop offset="1" stop-color="#b0578f"/></linearGradient>
+    <linearGradient id="pin" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffa9c4"/><stop offset="1" stop-color="#ff6f9f"/></linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#sky)"/>
+  <g fill="none" stroke="#ffffff" stroke-opacity="0.13" stroke-linecap="round">
+    <path d="M-60 720 L1084 420" stroke-width="54"/>
+    <path d="M250 -60 L560 1084" stroke-width="54"/>
+    <path d="M-60 330 L1084 30" stroke-width="22"/>
+    <path d="M-60 1010 L1084 710" stroke-width="22"/>
+    <path d="M700 -60 L1010 1084" stroke-width="22"/>
+    <path d="M-20 60 L250 1084" stroke-width="22"/>
+  </g>
+  <ellipse cx="512" cy="872" rx="120" ry="30" fill="#1a1028" fill-opacity="0.55"/>
+  <path d="M512 868 C452 758 252 630 252 414 A260 260 0 0 1 772 414 C772 630 572 758 512 868 Z" fill="url(#pin)"/>
+  <path d="M512 566 C470 526 372 466 372 382 C372 332 410 298 452 298 C480 298 502 314 512 338 C522 314 544 298 572 298 C614 298 652 332 652 382 C652 466 554 526 512 566 Z" fill="#33172a"/>
+</svg>
