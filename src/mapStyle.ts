@@ -1,19 +1,20 @@
 import type { LayerProps, StyleSpecification } from '@maplibre/maplibre-react-native'
+import { lang } from './lang'
 
 // Kolory zdjęte ze screenów GTA (dzień i noc), dane: OpenStreetMap (schemat OpenMapTiles).
 const DAY = {
-  land: '#74a18c', wood: '#669680', park: '#549478', farm: '#82a073', sand: '#d5caa0', ice: '#d5dde4',
-  city: '#b0b7bf', water: '#4ea8c6', road: '#d8d9e1', path: '#c6c9d2', apron: '#c2c5ce',
-  highway: '#e4e5d8', stripe: '#bec1b6', rail: '#96a3b8',
-  low: '#a4b4cc', mid: '#94a4c0', high: '#8494b4', edge: '#8c9bb8', relief: 1,
-  halo: 'rgba(30,34,50,.75)', waterName: '#e2f4ff',
+  land: '#76a591', wood: '#699979', park: '#539376', farm: '#83a174', sand: '#d6cca3', ice: '#d5dde4',
+  city: '#adb5bd', water: '#4da9c5', road: '#d4d3df', path: '#c6c8d3', apron: '#c2c5ce',
+  highway: '#dcdcd3', stripe: '#d8ca97', rail: '#96a3b8',
+  low: '#9eb2cd', mid: '#8fa4c4', high: '#8096ba', edge: '#7d90b2', relief: 1,
+  halo: '#1f202d', waterName: '#24597a',
 }
 const NIGHT: typeof DAY = {
   land: '#0e1330', wood: '#083a40', park: '#004f47', farm: '#122a3a', sand: '#4f4a60', ice: '#4b5b83',
   city: '#13183a', water: '#4a4a80', road: '#666c84', path: '#454b66', apron: '#2a3150',
   highway: '#9293a4', stripe: '#6f7288', rail: '#3f4662',
   low: '#2f3b5e', mid: '#374669', high: '#4b5b83', edge: '#1b2247', relief: 0.25,
-  halo: 'rgba(8,10,28,.85)', waterName: '#c3c4ee',
+  halo: '#0b0d20', waterName: '#a5a6d6',
 }
 
 const zoomed = (...stops: number[]) => ['interpolate', ['exponential', 1.6], ['zoom'], ...stops]
@@ -23,19 +24,22 @@ const fill = (id: string, layer: string, color: unknown, filter?: unknown, extra
 const line = (id: string, layer: string, color: string, width: unknown, filter: unknown, paint = {}, minzoom = 0) =>
   ({ id, type: 'line', source: 'osm', 'source-layer': layer, minzoom, filter,
     layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': color, 'line-width': width, ...paint } })
-const placeName = ['coalesce', ['get', 'name:pl'], ['get', 'name:latin'], ['get', 'name']]
+const placeName = ['coalesce', ['get', `name:${lang}`], ['get', 'name:latin'], ['get', 'name']]
+const HEAD = 'Barlow Condensed', TEXT = 'Albert Sans', FONTS = process.env.EXPO_OS === 'android' ? 'fonts/' : ''
+// Nazwy miast wąskie i wielkimi literami, a dzielnice zwykłym pismem, jak na mapie w GTA.
+const PLAIN = { 'text-font': [TEXT], 'text-transform': 'none', 'text-letter-spacing': 0.03 }
 const label = (id: string, layer: string, filter: unknown, size: unknown, halo: string, extra: { layout?: object; minzoom?: number; maxzoom?: number } = {}, color = '#fff') =>
   ({ id, type: 'symbol', source: 'osm', 'source-layer': layer, ...(filter ? { filter } : {}),
-    layout: { 'text-field': placeName, 'text-font': ['Bebas Neue'],
-      'text-transform': 'uppercase', 'text-letter-spacing': 0.04, 'text-size': size, 'text-max-width': 9, ...extra.layout },
-    paint: { 'text-color': color, 'text-halo-color': halo, 'text-halo-width': 1.4, 'text-halo-blur': 0.6 },
+    layout: { 'text-field': placeName, 'text-font': [HEAD],
+      'text-transform': 'uppercase', 'text-letter-spacing': 0.02, 'text-size': size, 'text-max-width': 9, ...extra.layout },
+    paint: { 'text-color': color, 'text-halo-color': halo, 'text-halo-width': 1.8, 'text-halo-blur': 0 },
     minzoom: extra.minzoom ?? 0, maxzoom: extra.maxzoom ?? 24 })
 
 const highway = is('motorway', 'trunk')
 const highwayWidth = zoomed(5, 0.6, 9, 2, 13, 6, 16, 20, 19, 80)
 // Mniejsza liczba = ważniejsze miejsce w okolicy. Przystanki i bankomaty ustępują reszcie, bo jest ich najwięcej.
 const poiRank = ['+', ['coalesce', ['get', 'rank'], 999], ['match', ['get', 'subclass'], ['tram_stop', 'bus_stop', 'atm', 'parking'], 1000, 0]]
-// Ikonka i rodzaje miejsc, które ją dostają (class albo subclass z OpenMapTiles). Obrazki rysuje scripts/poi.swift.
+// Ikonka i rodzaje miejsc, które ją dostają (class albo subclass z OpenMapTiles). Obrazki rysuje scripts/images.swift.
 export const POI = {
   'jacket.fill': ['clothing_store', 'boutique', 'tailor', 'fabric', 'second_hand'],
   'shoe.fill': ['shoes'],
@@ -76,12 +80,13 @@ export const POI = {
   'mappin': [], // cała reszta
 }
 const poiIcon = (by: string, other: unknown) => ['match', ['get', by], ...Object.entries(POI).filter(([, kinds]) => kinds.length).flatMap(([icon, kinds]) => [kinds, icon]), other]
+export const NAMES_FROM = 17.5
 const buildingColor = (C: typeof DAY) => ['interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 5], 0, C.low, 15, C.mid, 60, C.high]
 
 const mapStyle = (C: typeof DAY) => ({
   version: 8,
-  // Font wbudowany w apkę przez expo-font w app.json.
-  'font-faces': { 'Bebas Neue': 'asset://BebasNeue_400Regular.ttf' },
+  // Fonty wbudowane w apkę przez expo-font w app.json.
+  'font-faces': { [HEAD]: `asset://${FONTS}BarlowCondensed_600SemiBold.ttf`, [TEXT]: `asset://${FONTS}AlbertSans_600SemiBold.ttf` },
   sources: {
     osm: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' },
     relief: { type: 'raster', tiles: ['https://tiles.openfreemap.org/natural_earth/ne2sr/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 6 },
@@ -111,39 +116,46 @@ const mapStyle = (C: typeof DAY) => ({
     line('main', 'transportation', C.road, zoomed(7, 0.5, 11, 1.8, 13, 4, 16, 17, 19, 68), is('primary', 'secondary', 'tertiary')),
     line('rail', 'transportation', C.rail, zoomed(10, 0.5, 14, 1.4, 17, 4), is('rail'), {}, 10),
     line('highway', 'transportation', C.highway, highwayWidth, highway),
-    line('highway-stripe', 'transportation', C.stripe, zoomed(12, 0.4, 16, 1.6, 19, 4), highway,
-      { 'line-gap-width': zoomed(12, 1, 16, 6, 19, 26) }, 12),
-    line('border', 'boundary', '#fff', zoomed(2, 0.6, 8, 2), ['all', ['==', ['get', 'admin_level'], 2], ['!=', ['get', 'maritime'], 1]], { 'line-opacity': 0.6 }),
+    line('highway-stripe', 'transportation', C.stripe, zoomed(12, 0.3, 16, 3, 19, 11), highway,
+      { 'line-gap-width': zoomed(12, 1, 16, 5, 19, 22) }, 12),
+    // Granice państw i województw, a od zbliżenia 9 także powiatów. Z bliska tylko by przeszkadzały.
+    { ...line('border', 'boundary', '#fff', zoomed(2, 0.6, 7, 1.6, 12, 3), ['all', ['step', ['zoom'], ['<=', ['get', 'admin_level'], 4], 9, ['<=', ['get', 'admin_level'], 6]], ['!=', ['get', 'maritime'], 1]], { 'line-opacity': 0.9 }), maxzoom: 14 },
+    fill('building-shadow', 'building', C.edge, null, { minzoom: 15, paint: { 'fill-color': C.edge, 'fill-translate': [2, 2] } }),
     fill('building', 'building', null, null, { minzoom: 13, paint: { 'fill-color': buildingColor(C), 'fill-outline-color': C.edge } }),
     // Sklepy i miejsca: im bliżej, tym więcej, a od zbliżenia 17 wszystkie, które się mieszczą.
     { id: 'poi', type: 'symbol', source: 'osm', 'source-layer': 'poi', minzoom: 15,
       filter: ['all', ['has', 'name'], ['step', ['zoom'], ['<=', poiRank, 10], 16, ['<=', poiRank, 100], 17, true]],
       layout: { 'icon-image': poiIcon('subclass', poiIcon('class', 'mappin')), 'icon-anchor': 'bottom', 'icon-padding': 2, 'symbol-sort-key': poiRank,
         'icon-size': ['interpolate', ['linear'], ['zoom'], 15, 0.75, 17, 1] } },
-    label('street-name', 'transportation_name', is('primary', 'secondary', 'tertiary', 'minor'), 13, C.halo,
+    label('street-name', 'transportation_name', is('primary', 'secondary', 'tertiary', 'minor'), 14, C.halo,
       { minzoom: 15, layout: { 'symbol-placement': 'line' } }),
-    label('water-name', 'water_name', null, 15, C.halo, {}, C.waterName),
-    label('district', 'place', is('suburb', 'quarter', 'neighbourhood'), zoomed(11, 13, 16, 22), C.halo, { minzoom: 11.5, maxzoom: 17 }),
-    label('village', 'place', is('village', 'hamlet'), 15, C.halo, { minzoom: 11 }),
-    label('town', 'place', is('town'), 18, C.halo, { minzoom: 8, maxzoom: 15 }),
-    label('city-name', 'place', is('city'), zoomed(4, 15, 10, 30), C.halo, { minzoom: 4, maxzoom: 13 }),
-    label('country', 'place', is('country'), zoomed(1, 12, 6, 30), C.halo, { maxzoom: 7 }),
+    { ...label('water-name', 'water_name', null, 16, C.halo, { layout: PLAIN }, C.waterName), paint: { 'text-color': C.waterName } },
+    label('district', 'place', is('suburb', 'quarter', 'neighbourhood'), zoomed(11, 14, 16, 20), C.halo, { minzoom: 11.5, maxzoom: 17, layout: PLAIN }),
+    label('village', 'place', is('village', 'hamlet'), 15, C.halo, { minzoom: 11, layout: PLAIN }),
+    label('town', 'place', is('town'), zoomed(8, 17, 13, 32), C.halo, { minzoom: 8, maxzoom: 15 }),
+    label('city-name', 'place', is('city'), zoomed(4, 16, 10, 40), C.halo, { minzoom: 4, maxzoom: 13 }),
+    { ...label('country', 'place', is('country'), zoomed(1, 12, 6, 34), C.halo, { maxzoom: 7, layout: { ...PLAIN, 'text-transform': 'uppercase', 'text-letter-spacing': 0.35 } }), paint: { 'text-color': '#fff' } },
   ],
 }) as unknown as StyleSpecification
 
+// Reszta to osobne warstwy, bo zmiana całego stylu wczytuje mapę od nowa.
 const buildings3d = (C: typeof DAY) => ({
   id: 'building-3d', type: 'fill-extrusion', source: 'osm', 'source-layer': 'building', minzoom: 13, afterId: 'building',
   filter: ['!=', ['get', 'hide_3d'], true],
   paint: { 'fill-extrusion-color': buildingColor(C), 'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 5],
     'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0] },
 }) as unknown as LayerProps
-
-// Nazwy miejsc blisko środka ekranu. Leżą pod ikonkami, więc żadnej nie wypychają, a same szukają wolnej strony.
-export const NAMES_FROM = 17.5
+/** Kropki od otwartego zadania do jego sklepów. */
+export const dots = { id: 'lines', type: 'line', source: 'lines', beforeId: 'poi', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#f584ae', 'line-width': 5, 'line-dasharray': [0.01, 2] } } as unknown as LayerProps // prawie zerowa kreska z okrągłym końcem to kropka
+/** Nazwy miejsc blisko środka ekranu. Leżą pod ikonkami, więc żadnej nie wypychają, a same szukają wolnej strony. */
 const names = (C: typeof DAY) => ({
-  ...label('near-name', '', null, 14, C.halo, { minzoom: NAMES_FROM, layout: { 'text-field': ['get', 'label'], 'text-variable-anchor': ['top', 'top-left', 'top-right', 'left', 'right'], 'text-radial-offset': 0.7, 'text-padding': 0, 'symbol-sort-key': ['get', 'far'] } }),
+  ...label('near-name', '', null, 13, C.halo, { minzoom: NAMES_FROM, layout: { ...PLAIN, 'text-field': ['get', 'label'], 'text-variable-anchor': ['top', 'top-left', 'top-right', 'left', 'right'], 'text-radial-offset': 0.7, 'text-padding': 0, 'symbol-sort-key': ['get', 'far'] } }),
   source: 'near', 'source-layer': undefined, beforeId: 'poi',
 }) as unknown as LayerProps
 
 export const day = { ink: '#1e1e2c', water: DAY.water, style: mapStyle(DAY), buildings: buildings3d(DAY), names: names(DAY) }
 export const night = { ink: '#f4f3f8', water: NIGHT.water, style: mapStyle(NIGHT), buildings: buildings3d(NIGHT), names: names(NIGHT) }
+
+const cos = (angle: number) => Math.cos((angle * Math.PI) / 180)
+/** Kamera płasko albo w 3D. Mapa na iPhonie liczy przybliżenie dla pochylenia `before`, sprzed ruchu, a ujemny obrót pomija, więc zamiast -18 jest 342. */
+export const view = (zoom: number, pitch: number, before = 0) => ({ zoom: zoom + Math.log2(cos(before) / cos(pitch)), pitch, bearing: pitch ? 342 : 0 })

@@ -1,68 +1,22 @@
-import { Link } from 'expo-router'
-import { Fragment } from 'react'
-import { Pressable, ScrollView, Text, View } from 'react-native'
-import { distance, progress, type State, type Task } from '../../../logic'
+import { router } from 'expo-router'
+import { tr } from '../../../lang'
 import { useApp } from '../../../store'
-import { addTask, askDelete, askFinish, Badge, Bar, Button, editTask, Empty, s, showTask, taskBadge } from '../../../ui'
+import { TaskRow } from '../../../TaskParts'
+import { addTask, Button, Empty, Page, ScreenHead, Section } from '../../../ui'
 
 export default function Tasks() {
-  const state = useApp()
-  const mine = state.tasks.filter((t) => !t.doer), others = state.tasks.filter((t) => t.doer)
+  const { tasks, groups = [] } = useApp()
+  const mine = tasks.filter((t) => !t.doer && !t.group), others = tasks.filter((t) => t.doer)
   return (
-    <>
-      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={s.list}>
-        {!state.tasks.length && (
-          <Empty icon="checkmark.seal.fill" title="Czysto" text="Dodaj zwykłe zadanie, listę albo cel do uzbierania.">
-            <Button main title="Dodaj zadanie" icon="plus" onPress={() => addTask()} />
-          </Empty>
-        )}
-        {mine.length > 0 && <Group title="Twoje" tasks={mine} state={state} />}
-        {others.length > 0 && <Group title="Zlecone znajomym" tasks={others} state={state} />}
-      </ScrollView>
-    </>
-  )
-}
-
-function Group({ title, tasks, state }: { title: string; tasks: Task[]; state: State }) {
-  return (
-    <>
-      <Text accessibilityRole="header" style={s.section}>{title}</Text>
-      <View style={s.card}>
-        {tasks.map((task, i) => (
-          <Fragment key={task.id}>
-            {i > 0 && <View style={s.separator} />}
-            <Row task={task} state={state} />
-          </Fragment>
-        ))}
-      </View>
-    </>
-  )
-}
-
-function Row({ task, state }: { task: Task; state: State }) {
-  const doer = state.people.find((p) => p.id === task.doer)?.name
-  return (
-    <Link href={{ pathname: '/task/[id]', params: { id: task.id } }} asChild onPress={(event) => { event.preventDefault(); showTask(task) }}>
-      <Link.Trigger>
-        {/* Link gubi `style` podany jako funkcja, więc układ jest na View w środku. */}
-        <Pressable>
-          {({ pressed }) => (
-            <View style={[s.row, pressed && s.rowPressed]}>
-              <Badge {...taskBadge(task, state)} />
-              <View style={s.grow}>
-                <Text style={s.body}>{task.title}</Text>
-                <Text style={s.sub}>{[doer, progress(task), task.at && distance(state.me, task.at)].filter(Boolean).join(' · ')}</Text>
-                {task.goal && <Bar goal={task.goal} />}
-              </View>
-            </View>
-          )}
-        </Pressable>
-      </Link.Trigger>
-      <Link.Menu>
-        <Link.MenuAction icon="checkmark.circle" onPress={() => askFinish(task)}>Zrobione</Link.MenuAction>
-        <Link.MenuAction icon="pencil" onPress={() => editTask(task)}>Edytuj</Link.MenuAction>
-        <Link.MenuAction icon="trash" destructive onPress={() => askDelete(task)}>Usuń</Link.MenuAction>
-      </Link.Menu>
-    </Link>
+    <Page head={<ScreenHead title={tr('Zadania')} action={{ icon: 'clock.arrow.circlepath', label: tr('Historia misji'), onPress: () => router.push('/tasks/history') }} />}>
+      {!tasks.length && (
+        <Empty icon="checkmark.seal.fill" title={tr('Czysto')} text={tr('Dodaj zwykłe zadanie, listę albo cel do uzbierania.')}>
+          <Button main title={tr('Dodaj zadanie')} icon="plus" onPress={() => addTask()} />
+        </Empty>
+      )}
+      {mine.length > 0 && <Section title={tr('Twoje')}>{mine.map((task) => <TaskRow key={task.id} task={task} />)}</Section>}
+      {groups.map(({ id, name }) => { const shared = tasks.filter((t) => t.group?.id === id); return shared.length > 0 && <Section key={id} title={name}>{shared.map((task) => <TaskRow key={task.id} task={task} />)}</Section> })}
+      {others.length > 0 && <Section title={tr('Zlecone znajomym')}>{others.map((task) => <TaskRow key={task.id} task={task} />)}</Section>}
+    </Page>
   )
 }

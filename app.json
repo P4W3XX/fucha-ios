@@ -14,16 +14,46 @@
         "usesNonExemptEncryption": false
       },
       "infoPlist": {
-        "CFBundleDevelopmentRegion": "pl",
+        "CFBundleName": "Grand Favor",
+        "CFBundleDevelopmentRegion": "en",
         "CFBundleLocalizations": [
+          "en",
           "pl"
+        ],
+        "CFBundleAllowMixedLocalizations": true
+      },
+      "privacyManifests": {
+        "NSPrivacyCollectedDataTypes": [
+          { "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeEmailAddress", "NSPrivacyCollectedDataTypeLinked": true, "NSPrivacyCollectedDataTypeTracking": false, "NSPrivacyCollectedDataTypePurposes": ["NSPrivacyCollectedDataTypePurposeAppFunctionality"] },
+          { "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeName", "NSPrivacyCollectedDataTypeLinked": true, "NSPrivacyCollectedDataTypeTracking": false, "NSPrivacyCollectedDataTypePurposes": ["NSPrivacyCollectedDataTypePurposeAppFunctionality"] },
+          { "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeUserID", "NSPrivacyCollectedDataTypeLinked": true, "NSPrivacyCollectedDataTypeTracking": false, "NSPrivacyCollectedDataTypePurposes": ["NSPrivacyCollectedDataTypePurposeAppFunctionality"] },
+          { "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeContacts", "NSPrivacyCollectedDataTypeLinked": true, "NSPrivacyCollectedDataTypeTracking": false, "NSPrivacyCollectedDataTypePurposes": ["NSPrivacyCollectedDataTypePurposeAppFunctionality"] },
+          { "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypePreciseLocation", "NSPrivacyCollectedDataTypeLinked": true, "NSPrivacyCollectedDataTypeTracking": false, "NSPrivacyCollectedDataTypePurposes": ["NSPrivacyCollectedDataTypePurposeAppFunctionality"] },
+          { "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeOtherUserContent", "NSPrivacyCollectedDataTypeLinked": true, "NSPrivacyCollectedDataTypeTracking": false, "NSPrivacyCollectedDataTypePurposes": ["NSPrivacyCollectedDataTypePurposeAppFunctionality"] }
         ]
       }
+    },
+    "android": {
+      "package": "app.grandfavor.android",
+      "allowBackup": false,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "permissions": ["android.permission.SCHEDULE_EXACT_ALARM", "android.permission.USE_EXACT_ALARM"],
+      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW", "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE", "android.permission.RECORD_AUDIO"]
     },
     "plugins": [
       "@maplibre/maplibre-react-native",
       "expo-asset",
-      "expo-sqlite",
+      ["expo-navigation-bar", { "enforceContrast": false, "style": "light" }],
+      [
+        "expo-sqlite",
+        {
+          "customBuildFlags": "-DSQLITE_SECURE_DELETE"
+        }
+      ],
       [
         "expo-splash-screen",
         {
@@ -35,29 +65,46 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Grand Favor pokazuje, jak daleko masz do zadań, i przypomina o nich, gdy jesteś blisko.",
-          "locationAlwaysAndWhenInUsePermission": "Grand Favor pokazuje, jak daleko masz do zadań, i przypomina o nich, gdy jesteś blisko.",
-          "locationAlwaysPermission": "Grand Favor pokazuje, jak daleko masz do zadań, i przypomina o nich, gdy jesteś blisko.",
+          "locationWhenInUsePermission": "Grand Favor shows how far your tasks are and reminds you about them when you are nearby.",
+          "locationAlwaysAndWhenInUsePermission": "Grand Favor shows how far your tasks are and reminds you about them when you are nearby.",
+          "locationAlwaysPermission": "Grand Favor shows how far your tasks are and reminds you about them when you are nearby.",
           "motionUsagePermission": false,
-          "locationFullAccuracyPermission": false
+          "locationFullAccuracyPermission": false,
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": false
         }
       ],
       [
         "expo-font",
         {
           "fonts": [
-            "./node_modules/@expo-google-fonts/bebas-neue/400Regular/BebasNeue_400Regular.ttf"
+            "./node_modules/@expo-google-fonts/bebas-neue/400Regular/BebasNeue_400Regular.ttf",
+            "./node_modules/@expo-google-fonts/barlow-condensed/600SemiBold/BarlowCondensed_600SemiBold.ttf",
+            "./node_modules/@expo-google-fonts/albert-sans/400Regular/AlbertSans_400Regular.ttf",
+            "./node_modules/@expo-google-fonts/albert-sans/600SemiBold/AlbertSans_600SemiBold.ttf"
           ]
         }
       ],
-      "expo-router",
+      [
+        "expo-router",
+        {
+          "sitemap": false
+        }
+      ],
       [
         "expo-notifications",
         {
-          "enableRemoteNotifications": false
+          "enableRemoteNotifications": false,
+          "icon": "./assets/android-notification.png",
+          "color": "#ff86ae"
         }
-      ]
+      ],
+      "expo-web-browser",
+      "expo-background-task"
     ],
-    "scheme": "grandfavor"
+    "scheme": "grandfavor",
+    "locales": {
+      "pl": "./languages/pl.json"
+    }
   }
 }

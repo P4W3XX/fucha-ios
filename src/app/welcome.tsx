@@ -1,44 +1,48 @@
-import { Camera, Layer, Map, Marker } from '@maplibre/maplibre-react-native'
-import { useState } from 'react'
-import { StyleSheet, Text, View } from 'react-native'
+import { reloadAppAsync } from 'expo'
+import { router } from 'expo-router'
+import { Image, StyleSheet, useWindowDimensions, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { cloud } from '../cloud'
+import { lang, saveLang, tr } from '../lang'
 import { night } from '../mapStyle'
-import { update, useApp } from '../store'
-import { Badge, Button, C, HEAD, MapTag } from '../ui'
+import { update } from '../store'
+import { Button, F, Glass, MapCredit, MapTag, PinBadge, s, Txt } from '../ui'
 
 const PINS = [
-  { icon: 'camera.macro', love: true, big: false, title: 'Kup kwiaty', at: [-0.0035, 0.0062] },
-  { icon: 'wrench.and.screwdriver.fill', love: false, big: false, title: 'Oddaj wiertarkę', at: [0.0048, 0.0032] },
-  { icon: 'fork.knife', love: true, big: true, title: 'Zarezerwuj stolik', at: [-0.0036, -0.0002] },
+  { icon: 'camera.macro', love: true, big: false, title: tr('Kup kwiaty'), at: ['56%', '13%'] },
+  { icon: 'wrench.and.screwdriver.fill', love: false, big: false, title: tr('Oddaj wiertarkę'), at: ['76%', '21%'] },
+  { icon: 'fork.knife', love: true, big: true, title: tr('Zarezerwuj stolik'), at: ['38%', '26%'] },
 ] as const
 
-const CENTER = [21.0122, 52.2297] // samo tło, gdy nie wiadomo, gdzie jest telefon
-
-/** Pierwsze wejście. */
+/** Pierwsze wejście, a z serwerem także każde bez zalogowania. */
 export default function Welcome() {
   const insets = useSafeAreaInsets()
-  const state = useApp()
-  const [[lng, lat]] = useState(state.me ?? CENTER) // tło stoi w miejscu, nawet gdy zmieni się lokalizacja
+  const { width, height } = useWindowDimensions()
+  const size = Math.min(168, Math.max(104, width * 0.32))
+  const low = height - 1.64 * size < 570 // nad tytułem mieszczą się wtedy tylko dwie pinezki
+  const other = lang === 'pl' ? 'en' : 'pl'
   return (
     <View style={w.root}>
-      <Map style={StyleSheet.absoluteFill} mapStyle={night.style} logo={false} compass={false} tintColor={night.ink}
-        attributionPosition={{ top: 8, left: 16 }} dragPan={false} touchZoom={false} touchRotate={false} touchPitch={false}>
-        <Camera initialViewState={{ center: [lng, lat - 0.0075], zoom: 14.2, pitch: 50, bearing: -18 }} />
-        <Layer {...night.buildings} />
-        {PINS.map(({ icon, love, big, title, at }) => (
-          <Marker key={title} id={title} lngLat={[lng + at[0], lat + at[1]]}>
-            <View accessibilityElementsHidden style={w.pin}>
-              <Badge text="" icon={icon} love={love} big={big} pin size={44} />
-              <MapTag>{title}</MapTag>
-            </View>
-          </Marker>
+      <Image accessible={false} source={require('../../assets/welcome.jpg')} style={w.map} />
+      <View aria-hidden pointerEvents="none" style={StyleSheet.absoluteFill}>
+        {PINS.slice(0, low ? 2 : 3).map(({ title, at: [left, top], ...badge }) => (
+          <View key={title} style={[w.pin, { left, top }]}><PinBadge text="" {...badge} size={44} /><MapTag>{title.toUpperCase()}</MapTag></View>
         ))}
-      </Map>
+      </View>
       <View pointerEvents="none" style={w.fade} />
-      <View style={[w.bottom, { paddingBottom: insets.bottom + 16 }]}>
-        <Text accessibilityRole="header" accessibilityLabel="Grand Favor" maxFontSizeMultiplier={1.2} style={w.title}>{'Grand\nFavor'}</Text>
-        <Text style={w.lead}>Zlecaj zadania bliskim i zaznaczaj na mapie, gdzie mają je zrobić.</Text>
-        <Button wide main title="Zaczynamy" onPress={() => update((now) => ({ ...now, started: true }))} />
+      <MapCredit still />
+      <Glass label={other === 'en' ? 'English' : 'Polski'} style={{ position: 'absolute', right: 16, top: insets.top + 4 }} onPress={() => { saveLang(other); reloadAppAsync() }} />
+      <View style={w.bottom}>
+        <Txt accessibilityRole="header" accessibilityLabel="Grand Favor" allowFontScaling={false} style={[w.title, { fontSize: size, lineHeight: size * 0.82 }]}>{'Grand\nFavor'}</Txt>
+        <View style={[s.mission, s.edge]}>
+          <Txt style={w.lead}>{tr('Zlecaj zadania bliskim i zaznaczaj na mapie, gdzie mają je zrobić.')}</Txt>
+          <View style={[s.strip, w.buttons, { paddingBottom: insets.bottom + 12 }]}>
+            {cloud ? <>
+              <Button main title={tr('Załóż konto')} onPress={() => router.push('/login')} />
+              <Button title={tr('Mam już konto')} onPress={() => router.push({ pathname: '/login', params: { old: 'yes' } })} />
+            </> : <Button main title={tr('Zaczynamy')} onPress={() => update((now) => ({ ...now, started: true }))} />}
+          </View>
+        </View>
       </View>
     </View>
   )
@@ -46,9 +50,11 @@ export default function Welcome() {
 
 const w = StyleSheet.create({
   root: { flex: 1, backgroundColor: night.water },
-  pin: { alignItems: 'center', gap: 6, paddingTop: 10, paddingHorizontal: 10 },
-  fade: { ...StyleSheet.absoluteFill, backgroundImage: 'linear-gradient(180deg, rgba(69,43,84,.95) 0%, rgba(147,81,127,.35) 12%, rgba(94,60,105,0) 34%, rgba(69,43,84,.85) 56%, #452b54 74%)' }, // fiolet z ekranu znajomych
-  bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 24, gap: 12 },
-  title: { fontFamily: HEAD, fontSize: 116, lineHeight: 98, paddingTop: 32, marginBottom: -8, color: C.text }, // bez zapasu u góry ciasna interlinia ucina litery
-  lead: { fontSize: 20, lineHeight: 27, color: C.text, marginBottom: 16 },
+  map: { ...StyleSheet.absoluteFill, width: '100%', height: '100%' },
+  pin: { position: 'absolute', transform: [{ translateX: '-50%' }], alignItems: 'center', gap: 6, paddingTop: 10, paddingHorizontal: 10 },
+  fade: { ...StyleSheet.absoluteFill, backgroundImage: 'linear-gradient(180deg, rgba(69,43,84,.95) 0%, rgba(147,81,127,.35) 12%, rgba(94,60,105,0) 34%, rgba(69,43,84,.85) 56%, #452b54 74%)' }, // zachód słońca z GTA
+  bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, gap: 12 },
+  title: { fontFamily: F.show, paddingTop: 32, paddingHorizontal: 16, color: '#fff' }, // bez zapasu u góry ciasna interlinia ucina litery
+  lead: { paddingHorizontal: 20, paddingTop: 20, paddingBottom: 20, fontSize: 19, lineHeight: 27 },
+  buttons: { gap: 8 },
 })

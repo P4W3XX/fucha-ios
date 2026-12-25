@@ -1,8 +1,10 @@
 import { Stack } from 'expo-router'
-import { C, HEAD } from './ui'
+import { C, F } from './ui'
 
-/** Duży tytuł, który chowa się przy przewijaniu. */
-export const bigTitle = { headerLargeTitleEnabled: true, headerTintColor: C.text,
-  headerLargeTitleStyle: { fontFamily: HEAD, fontSize: 44, color: C.text }, headerTitleStyle: { fontFamily: HEAD, fontSize: 24, color: C.text } }
-
-export const TabStack = ({ title }: { title: string }) => <Stack screenOptions={{ ...bigTitle, title }} />
+/** Stos ekranów zakładki z dużym tytułem, który chowa się przy przewijaniu. */
+export const TabStack = () => (
+  <Stack screenOptions={{
+    headerLargeTitleEnabled: true, headerTintColor: C.text, headerBackButtonDisplayMode: 'minimal',
+    headerLargeTitleStyle: { fontFamily: F.head, fontSize: 44, color: C.text }, headerTitleStyle: { fontFamily: F.head, fontSize: 24, color: C.text },
+  }} />
+)

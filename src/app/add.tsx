@@ -1,177 +1,170 @@
-import { Button, DatePicker, Form, Host, HStack, Image, Label, Picker, Section, Text, TextField, Toggle, useNativeState, type TextFieldRef } from '@expo/ui/swift-ui'
-import { accessibilityLabel, accessibilityValue, buttonStyle, keyboardType, lineLimit, listRowBackground, onSubmit, pickerStyle, scrollContentBackground, scrollDismissesKeyboard, submitLabel, tag, textInputAutocapitalization, tint } from '@expo/ui/swift-ui/modifiers'
-import { router, Stack, useLocalSearchParams } from 'expo-router'
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
-import { Alert } from 'react-native'
-import { useSettled } from '../form'
-import { ICONS, itemsFrom, newId, parseAmount, parseItems, type Icon, type Task } from '../logic'
-import { allowReminders } from '../notify'
-import { reticle, update, useApp } from '../store'
-import { C } from '../ui'
+import { router, useLocalSearchParams, usePreventRemove } from 'expo-router'
+import { useState } from 'react'
+import { Keyboard, Pressable, StyleSheet, View } from 'react-native'
+import { reminderText, type Alerts } from '../alerts'
+import { cloud } from '../cloud'
+import { lang, tr } from '../lang'
+import { ICONS, itemsFrom, mergeEdit, newId, parseAmount, parseItems, type Icon, type Task } from '../logic'
+import { Reminders } from '../Reminders'
+import { alerts, ask, reticle, saveAlert, tell, update, useApp } from '../store'
+import { C, F, Field, ItemField, Page, s, Section, Select, SheetButtons, Symbol, taskBadge, Toggle, Txt, useSettled } from '../ui'
 
-const NOBODY = '' // Picker potrzebuje wartości także dla „Ja”, „Nikt” i „Inicjały”
-const KINDS = { plain: 'Zwykłe', list: 'Lista', goal: 'Postęp' }
+const NOBODY = '' as const // lista potrzebuje wartości także dla „Ja”, „Nikt” i „Inicjały”
+const KINDS = { plain: [tr('Zwykłe'), 'checkmark'], list: [tr('Lista'), 'checklist'], goal: [tr('Postęp'), 'chart.line.uptrend.xyaxis'] } as const
 type Kind = keyof typeof KINDS
-type Line = { id: string; text: string; done?: boolean; focus?: boolean }
-const nextHour = () => { const date = new Date(); date.setHours(date.getHours() + 2, 0, 0, 0); return date }
+type Line = { id: string; key: string; text: string; done?: boolean; focus?: boolean } // `key` to pole na ekranie, a `id` rzecz, która w nim jest
 
 /** Nowe zadanie albo zmiana zadania `id`. */
 export default function TaskForm() {
   const state = useApp()
-  const { people } = state
-  // Miejsce siedzi w adresie, bo ekran mapy chowa po nim celownik.
-  const params = useLocalSearchParams<{ id?: string; doer?: string; place?: 'no'; name?: string }>()
+  const people = state.people.filter((p) => !p.status) // zaproszenie musi być najpierw przyjęte
+  // Miejsce siedzi w adresie, bo mapa chowa po nim celownik. „yes” ustawia mapa, gdy ktoś wybierze na niej miejsce.
+  const params = useLocalSearchParams<{ id?: string; doer?: string; place?: 'yes' | 'no'; name?: string }>()
   const [task] = useState(() => state.tasks.find((t) => t.id === params.id))
   const place = params.place !== 'no'
   const setPlace = (on: boolean) => router.setParams({ place: on ? undefined : 'no' })
-  const placeChosen = useRef(!!task)
+  const [placeChosen, setPlaceChosen] = useState(!!task)
   const [title, setTitle] = useState(task?.title ?? '')
-  const [text, setText] = useState(task?.text ?? params.name ?? '')
+  // Nazwa dotknięta na mapie trafia do opisu i zmienia się z kolejnym dotknięciem, dopóki nie ma tam własnego tekstu.
+  const name = (params.name ?? '').slice(0, 240)
+  const [typed, setTyped] = useState(task?.text || undefined)
+  const text = typed ?? name
   const [kind, setKind] = useState<Kind>(task?.goal ? 'goal' : task?.items ? 'list' : 'plain')
-  const [lines, setLines] = useState<Line[]>(() => [...(task?.items ?? []).map(({ id, text, done }) => ({ id, text, done })), { id: newId(), text: '', focus: !task?.items }])
-  const [target, setTarget] = useState(task?.goal ? String(task.goal.target).replace('.', ',') : '')
+  const [lines, setLines] = useState<Line[]>(() => [...(task?.items ?? []).map(({ id, text, done }) => ({ id, key: id, text, done })), { id: newId(), key: newId(), text: '', focus: !task?.items }])
+  const [target, setTarget] = useState(task?.goal ? String(task.goal.target).replace('.', lang === 'pl' ? ',' : '.') : '')
   const [unit, setUnit] = useState(task?.goal?.unit ?? '')
-  const [doer, setDoer] = useState(task?.doer ?? params.doer ?? NOBODY)
+  // Zadanie robi osoba albo cała grupa, więc `doer` to id jednej z nich. Z grupy nie da się go wyjąć, bo zniknęłoby reszcie.
+  const groups = (state.groups ?? []).filter((g) => !g.by && (!task?.group || g.id === task.group.id))
+  const [doer, setDoer] = useState(task?.group?.id ?? task?.doer ?? [...people, ...groups].find((x) => x.id === params.doer)?.id ?? NOBODY)
+  const group = task?.group ?? groups.find((g) => g.id === doer)
   const [fan, setFan] = useState(task?.fan ?? NOBODY)
-  const [remind, setRemind] = useState(() => !!task?.remindAt && task.remindAt > Date.now())
-  const [remindAt, setRemindAt] = useState(() => (remind ? new Date(task!.remindAt!) : nextHour()))
-  const titleField = useNativeState(title), textField = useNativeState(text), targetField = useNativeState(target), unitField = useNativeState(unit)
-  const [near, setNear] = useState(task?.near !== false)
   const [big, setBig] = useState(!!task?.big)
   const [icon, setIcon] = useState<Icon | typeof NOBODY>(task?.icon ?? NOBODY)
-  const saving = useRef(false)
-  // Nazwa dotknięta na mapie trafia do opisu i zmienia się z kolejnym dotknięciem, dopóki nie ma tam własnego tekstu.
-  const named = useRef(params.name)
-  const follow = useEffectEvent((name: string) => {
-    if (!text || text === named.current) { textField.set(name); setText(name) }
-    named.current = name
-  })
-  useEffect(() => { if (params.name) follow(params.name) }, [params.name])
+  const [alert, setAlert] = useState<Alerts[string]>(() => (task && alerts.get()[task.id]) ?? {})
   // Serduszka są tylko dla bliskich i nie dla osoby, która sama robi zadanie.
   const fans = people.filter((p) => p.relation !== 'friend' && p.id !== doer)
   const goal = parseAmount(target)
-  const canNear = !doer && (place || (kind === 'list' && !!task?.shops?.length)) // cudzego zadania pilnuje ta osoba
 
   const choose = (next: Kind) => {
     setKind(next)
-    if (!placeChosen.current) setPlace(next !== 'goal') // zbieranie zwykle nie ma miejsca, ale można je włączyć
+    if (!placeChosen && params.place !== 'yes') setPlace(next !== 'goal' && !!reticle.near?.()) // zbieranie zwykle nie ma miejsca, ale można je włączyć
   }
 
-  const toggleReminder = async (on: boolean) => {
-    setRemind(on)
-    if (on && !(await allowReminders())) setRemind(false)
-  }
-
-  const toggleNear = async (on: boolean) => {
-    setNear(on)
-    if (on && !(await allowReminders(true))) setNear(false)
-  }
-
+  const [leaving, setLeaving] = useState(false)
+  const written = title.trim() !== (task?.title ?? '') || (typed ?? '') !== (task?.text ?? '') || lines.some(({ text }) => text.trim() && !task?.items?.some((i) => i.text === text))
+  const release = usePreventRemove(written && !leaving, ({ repeat }) => {
+    Keyboard.dismiss()
+    ask({ title: task ? tr('Porzucić zmiany?') : tr('Porzucić zadanie?'), text: tr('To, co jest wpisane, zniknie.'), cancel: tr('Wróć'), choices: [{ label: tr('Porzuć'), kind: 'danger', run: () => { setLeaving(true); repeat() } }] })
+  })
   const close = () => (task ? router.replace({ pathname: '/task/[id]', params: { id: task.id } }) : router.back())
 
   const check = () => {
-    if (remind && remindAt <= new Date()) return Alert.alert('Ta godzina już minęła', 'Wybierz późniejszą porę przypomnienia.')
-    const lost = kind !== 'list' && (task?.items?.length || task?.shops?.length) ? 'Lista i sklepy z tego zadania znikną.'
-      : kind !== 'goal' && task?.goal?.now ? 'Dotychczasowy postęp zniknie.' : undefined
+    if (place && !task?.at && params.place !== 'yes' && reticle.near?.() === false) return tell(tr('Przybliż mapę'), tr('Ustaw celownik na miejscu zadania albo wyłącz „Miejsce na mapie”.'))
+    if (alert.at && !reminderText(alert.at) && alert.at !== (task && alerts.get()[task.id]?.at)) return tell(tr('Ta godzina już minęła'), tr('Wybierz późniejszą porę przypomnienia.'))
+    const lost = kind !== 'list' && (task?.items?.length || task?.shops?.length) ? tr('Lista i sklepy z tego zadania znikną.')
+      : kind !== 'goal' && task?.goal?.now ? tr('Dotychczasowy postęp zniknie.') : undefined
     if (!lost) return save()
-    Alert.alert('Zmienić rodzaj zadania?', lost, [{ text: 'Wróć', style: 'cancel' }, { text: 'Zmień', style: 'destructive', onPress: save }])
+    ask({ title: tr('Zmienić rodzaj zadania?'), text: lost, cancel: tr('Wróć'), choices: [{ label: tr('Zmień'), kind: 'danger', run: save }] })
   }
-
   const save = async () => {
-    if (saving.current) return
-    saving.current = true
-    const at = place ? await reticle.at!() : null
+    if (leaving) return
+    setLeaving(true)
     const id = task?.id ?? newId()
+    const spot = place ? (await reticle.at?.()) ?? task?.at ?? null : null
     const next: Task = {
-      id, title: title.trim(), text: text.trim(), at, doer: doer || null, fan: fan || null,
+      id, title: title.trim(), text: text.trim(), at: spot && task?.at?.every((x, n) => Math.abs(x - spot[n]) < 1e-5) ? task.at : spot, // celownik oddaje to samo miejsce z drobną różnicą
+      doer: group ? null : doer || null, fan: group ? null : fan || null, ...(group && { group: { id: group.id, name: group.name } }),
       ...(kind === 'list' && { items: itemsFrom(lines, task?.items), shops: task?.shops }),
       ...(kind === 'goal' && { goal: { now: task?.goal?.now ?? 0, target: goal!, unit: unit.trim() } }),
-      ...(remind && { remindAt: remindAt.getTime() }),
-      ...(!near && { near }),
       ...(big && { big }),
       ...(icon && { icon }),
     }
-    update((state) => ({ ...state, tasks: task ? state.tasks.map((t) => (t.id === id ? next : t)) : [...state.tasks, next] }))
+    update((state) => ({ ...state, tasks: task ? state.tasks.map((t) => (t.id === id ? mergeEdit(task, next, t) : t)) : [...state.tasks, next] }))
+    saveAlert(id, alert)
+    release()
     router.replace({ pathname: '/task/[id]', params: { id } })
   }
-
   const submit = useSettled(check)
 
   return (
     <>
-      <Stack.Toolbar placement="left">
-        <Stack.Toolbar.Button icon="xmark" accessibilityLabel="Anuluj" onPress={close} />
-      </Stack.Toolbar>
-      <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Button tintColor={C.pink} style={{ fontWeight: '600' }} accessibilityLabel={task ? 'Zapisz zadanie' : 'Dodaj zadanie'} disabled={!title.trim() || (kind === 'goal' && !goal)} onPress={submit}>{task ? 'Zapisz' : 'Dodaj'}</Stack.Toolbar.Button>
-      </Stack.Toolbar>
-      <Host style={{ flex: 1 }} colorScheme="dark" seedColor={C.pink}>
-        <Form modifiers={[scrollContentBackground('hidden'), scrollDismissesKeyboard('interactively')]}>
-          <Section modifiers={[listRowBackground(C.card)]}>
-            <TextField text={titleField} placeholder="Tytuł, np. Kup kwiaty" maxLength={60} onTextChange={setTitle} modifiers={[submitLabel('done')]} />
-            <TextField text={textField} placeholder="Opis" axis="vertical" maxLength={240} onTextChange={setText} modifiers={[lineLimit(4)]} />
-          </Section>
-          <Section modifiers={[listRowBackground(C.card)]} footer={kind === 'plain' ? undefined : (
-            <Text>{kind === 'list' ? 'Enter dodaje kolejną rzecz. Możesz też wkleić gotową listę.' : goal ? 'Postęp dodasz potem w zadaniu jednym dotknięciem.' : 'Wpisz, ile trzeba uzbierać albo zrobić.'}</Text>
-          )}>
-            <Picker label="Rodzaj zadania" selection={kind} onSelectionChange={choose} modifiers={[pickerStyle('segmented')]}>
-              {Object.entries(KINDS).map(([value, label]) => <Text key={value} modifiers={[tag(value)]}>{label}</Text>)}
-            </Picker>
-            {kind === 'list' && lines.map((line) => <LineField key={line.id} line={line} only={lines.length === 1} change={setLines} />)}
-            {kind === 'goal' && <TextField text={targetField} placeholder="Ile? np. 500" maxLength={12} onTextChange={setTarget} modifiers={[keyboardType('decimal-pad')]} />}
-            {kind === 'goal' && <TextField text={unitField} placeholder="Czego? np. zł, km, stron" maxLength={12} onTextChange={setUnit} modifiers={[textInputAutocapitalization('never'), submitLabel('done')]} />}
-          </Section>
-          <Section footer={<Text>Duży priorytet to różowa pinezka, a zwykły ciemna.</Text>} modifiers={[listRowBackground(C.card)]}>
-            <Toggle label="Duży priorytet" isOn={big} onIsOnChange={setBig} modifiers={[tint(C.pink)]} />
-            <Picker label="Obrazek" selection={icon} onSelectionChange={setIcon} modifiers={[pickerStyle('menu'), accessibilityValue(icon ? ICONS[icon] : 'Inicjały')]}>
-              {[<Text key={NOBODY} modifiers={[tag(NOBODY)]}>Inicjały</Text>, ...(Object.keys(ICONS) as Icon[]).map((name) => <Label key={name} title={ICONS[name]} systemImage={name} modifiers={[tag(name)]} />)]}
-            </Picker>
-          </Section>
-          <Section footer={place ? <Text>Przesuń mapę albo dotknij na niej nazwy, żeby ustawić celownik na miejscu.</Text> : undefined} modifiers={[listRowBackground(C.card)]}>
-            <Toggle label="Miejsce na mapie" isOn={place} onIsOnChange={(on) => { placeChosen.current = true; setPlace(on) }} modifiers={[tint(C.pink)]} />
-            {canNear && <Toggle label="Przypomnij, gdy będę blisko" isOn={near} onIsOnChange={toggleNear} modifiers={[tint(C.pink)]} />}
-          </Section>
-          <Section modifiers={[listRowBackground(C.card)]}>
-            <Toggle label="Przypomnij o godzinie" isOn={remind} onIsOnChange={toggleReminder} modifiers={[tint(C.pink)]} />
-            {remind && <DatePicker title="Kiedy?" displayedComponents={['date', 'hourAndMinute']} selection={remindAt} range={{ start: new Date() }} onDateChange={setRemindAt} />}
-          </Section>
-          <Section modifiers={[listRowBackground(C.card)]}>
-            <Picker label="Kto robi?" selection={doer} onSelectionChange={(id) => { setDoer(id); if (id === fan) setFan(NOBODY) }} modifiers={[pickerStyle('menu')]}>
-              {[{ id: NOBODY, name: 'Ja' }, ...people].map((p) => <Text key={p.id} modifiers={[tag(p.id)]}>{p.name}</Text>)}
-            </Picker>
-            <Picker label="Kto to doceni?" selection={fan} onSelectionChange={setFan} modifiers={[pickerStyle('menu')]}>
-              {[{ id: NOBODY, name: 'Nikt' }, ...fans].map((p) => <Text key={p.id} modifiers={[tag(p.id)]}>{p.name}</Text>)}
-            </Picker>
-          </Section>
-        </Form>
-      </Host>
+      <SheetButtons title={task ? tr('Edytuj zadanie') : tr('Nowe zadanie')} save={task ? tr('Zapisz') : tr('Dodaj')} disabled={!title.trim() || (kind === 'goal' && !goal)} onSave={submit} onClose={close} />
+      <Page>
+        <Section>
+          <Field label={tr('Tytuł, np. Kup kwiaty')} defaultValue={title} maxLength={60} autoCorrect autoCapitalize="sentences" onChangeText={setTitle} />
+          <Field label={tr('Opis')} multiline value={text} maxLength={240} autoCorrect autoCapitalize="sentences" onChangeText={setTyped} style={d.about} />
+        </Section>
+        <Section footer={kind === 'plain' ? tr('Jedna rzecz do zrobienia.') : kind === 'list' ? tr('Enter dodaje kolejną rzecz. Możesz też wkleić gotową listę.') : goal ? tr('Postęp dodasz potem w zadaniu jednym dotknięciem.') : tr('Wpisz, ile trzeba uzbierać albo zrobić.')}>
+          <View accessibilityRole="radiogroup" accessibilityLabel={tr('Rodzaj zadania')} style={s.segments}>
+            {(Object.keys(KINDS) as Kind[]).map((value) => {
+              const [label, sign] = KINDS[value], on = kind === value
+              return (
+                <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={label} onPress={() => choose(value)} style={[s.segment, on && s.segmentOn]}>
+                  <Symbol name={sign} size={18} color={on ? C.onPink : C.soft} />
+                  <Txt numberOfLines={1} style={[s.bold, s.segmentText, on && { color: C.onPink }]}>{label}</Txt>
+                </Pressable>
+              )
+            })}
+          </View>
+          {kind === 'list' && lines.map((line) => <LineField key={line.key} line={line} only={lines.length === 1} change={setLines} />)}
+          {kind === 'goal' && <Field label={tr('Ile? np. 500')} keyboardType="decimal-pad" value={target} maxLength={12} onChangeText={setTarget} />}
+          {kind === 'goal' && <Field label={tr('Czego? np. zł, km, stron')} autoCapitalize="none" defaultValue={unit} maxLength={12} onChangeText={setUnit} />}
+        </Section>
+        <Section footer={tr('Duży priorytet to różowa pinezka, a zwykły ciemna.')}>
+          <Toggle label={tr('Duży priorytet')} on={big} onChange={setBig} />
+          <View style={d.icons}>
+            <View aria-hidden style={d.iconsHead}><Txt>{tr('Obrazek')}</Txt><Txt style={{ color: C.dim }}>{icon ? ICONS[icon] : tr('Inicjały')}</Txt></View>
+            <View accessibilityRole="radiogroup" accessibilityLabel={tr('Obrazek')} style={d.grid}>
+              {[NOBODY, ...(Object.keys(ICONS) as Icon[])].map((value) => {
+                const on = icon === value
+                return (
+                  <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={value ? ICONS[value] : tr('Inicjały')} onPress={() => setIcon(value)} style={d.cell}>
+                    <View style={[d.icon, on && s.segmentOn]}>
+                      {value ? <Symbol name={value} size={24} color={on ? C.onPink : C.soft} /> : <Txt allowFontScaling={false} style={[d.initials, on && { color: C.onPink }]}>{taskBadge({ doer: doer || null, fan: fan || null, group }, state, false).text}</Txt>}
+                    </View>
+                  </Pressable>
+                )
+              })}
+            </View>
+          </View>
+        </Section>
+        <Section footer={place ? tr('{0}Przesuń mapę albo dotknij na niej miejsca, żeby je zmienić.', name && tr('Wybrane: {0}. ', name)) : tr('Przesuń mapę albo dotknij na niej miejsca, a włączy się samo.')}>
+          <Toggle label={tr('Miejsce na mapie')} on={place} onChange={(on) => { setPlaceChosen(true); setPlace(on) }} />
+          <Reminders value={alert} place={(!doer || !!group) && (place || (kind === 'list' && !!task?.shops?.length))} onChange={(change) => setAlert((now) => ({ ...now, ...change }))} />
+        </Section>
+        <Section footer={group ? tr('Zadanie zobaczy cała grupa. Każdy może je zmienić i zrobić.') : people.find((p) => p.id === doer)?.user ? tr('Zadanie od razu pojawi się u tej osoby.') : doer && cloud ? tr('Po dodaniu wyślesz tej osobie link do zadania.') : undefined}>
+          <Select label={tr('Kto robi?')} value={doer} options={task?.group ? [[task.group.id, tr('Grupa: {0}', task.group.name)]] : [[NOBODY, tr('Ja')], ...groups.map((g) => [g.id, tr('Grupa: {0}', g.name)] as const), ...people.map((p) => [p.id, p.name] as const)]} onChange={(id) => { setDoer(id); if (id === fan) setFan(NOBODY) }} />
+          {!group && <Select label={tr('Kto to doceni?')} value={fan} options={[[NOBODY, tr('Nikt')], ...fans.map((p) => [p.id, p.name] as const)]} onChange={setFan} />}
+        </Section>
+      </Page>
     </>
   )
 }
 
-/** Jedna rzecz na liście. Enter otwiera pod nią następną, tak jak w Przypomnieniach. */
+/** Jedna rzecz na liście. Po Enterze wchodzi nad pole, a pole z kursorem czeka na następną. */
 function LineField({ line, only, change }: { line: Line; only: boolean; change: (next: (lines: Line[]) => Line[]) => void }) {
-  const field = useRef<TextFieldRef>(null)
-  const text = useNativeState(line.text)
-  const split = (value: string) => {
+  const enter = (value: string) => {
     const [first, ...more] = parseItems(value)
-    field.current?.setText(first?.text ?? '')
-    if (!first) { field.current?.blur(); return } // Enter w pustym wierszu kończy listę
-    change((lines) => lines.flatMap((l) => (l.id === line.id ? [{ ...l, text: first.text }, ...more, { id: newId(), text: '', focus: true }] : [l])))
+    if (!first) return Keyboard.dismiss() // Enter w pustym wierszu kończy listę
+    change((lines) => lines.flatMap((l) => (l.key === line.key ? [{ ...l, key: newId(), text: first.text, focus: false }, ...more.map((m) => ({ ...m, key: m.id })), { id: newId(), key: l.key, text: '' }] : [l])))
   }
-  // Enter na ekranie i wklejona lista dają nową linię, a Enter na fizycznej klawiaturze samo onSubmit.
-  // onSubmit czyta pole, bo przy szybkim pisaniu line.text jest jeszcze sprzed ostatnich liter.
-  const type = (value: string) => (value.includes('\n') ? split(value) : change((lines) => lines.map((l) => (l.id === line.id ? { ...l, text: value } : l))))
   return (
-    <HStack spacing={12}>
-      <Image systemName={line.done ? 'checkmark.circle.fill' : 'circle'} size={22} color={line.done ? C.pink : C.dim} />
-      {/* eslint-disable-next-line react-hooks/refs -- split rusza dopiero po Enterze, nie przy rysowaniu */}
-      <TextField ref={field} text={text} autoFocus={line.focus} placeholder="Dodaj rzecz, np. Mleko" axis="vertical" maxLength={2000} onTextChange={type} modifiers={[lineLimit(4), onSubmit(() => split(text.get()))]} />
-      {!only && (
-        <Button onPress={() => change((lines) => lines.filter((l) => l.id !== line.id))} modifiers={[buttonStyle('borderless'), accessibilityLabel(`Usuń z listy: ${line.text || 'pusty wiersz'}`)]}>
-          <Image systemName="xmark.circle.fill" size={20} color={C.dim} />
-        </Button>
-      )}
-    </HStack>
+    <View style={s.row}>
+      <Symbol name={line.done ? 'checkmark.circle.fill' : 'circle'} size={24} color={line.done ? C.pink : C.dim} />
+      <ItemField label={tr('Rzecz na liście')} value={line.text} autoFocus={line.focus} placeholder={tr('Dodaj rzecz, np. Mleko')} maxLength={2000} style={d.line} onEnter={enter}
+        onChangeText={(text) => change((lines) => lines.map((l) => (l.key === line.key ? { ...l, text } : l)))} />
+      {!only && <Pressable accessibilityRole="button" accessibilityLabel={tr('Usuń z listy: {0}', line.text || tr('pusty wiersz'))} hitSlop={12} onPress={() => change((lines) => lines.filter((l) => l.key !== line.key))}><Symbol name="xmark.circle.fill" size={22} color={C.dim} /></Pressable>}
+    </View>
   )
 }
+
+const d = StyleSheet.create({
+  about: { maxHeight: 128, lineHeight: 23, paddingTop: 15, paddingBottom: 14 },
+  icons: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 16 },
+  iconsHead: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', margin: -3 },
+  cell: { width: '14.28%', aspectRatio: 1, padding: 3 },
+  icon: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,.1)' },
+  initials: { fontFamily: F.head, fontSize: 24, lineHeight: 28 },
+  line: { flex: 1, paddingTop: 0, paddingBottom: 0, marginVertical: 8 },
+})

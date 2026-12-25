@@ -1,101 +1,135 @@
-import { Button, Host, Image, VStack } from '@expo/ui/swift-ui'
-import { accessibilityLabel, buttonStyle, contentShape, disabled, font, frame, glassEffect, shapes } from '@expo/ui/swift-ui/modifiers'
 import { Camera, GeoJSONSource, Images, Layer, Map, Marker, type CameraRef, type MapRef, type PressEvent } from '@maplibre/maplibre-react-native'
 import * as Location from 'expo-location'
 import { router, useGlobalSearchParams, usePathname } from 'expo-router'
-import { Fragment, useEffect, useRef, useState } from 'react'
-import { AccessibilityInfo, Alert, Linking, Image as Picture, StyleSheet, Text, useColorScheme, useWindowDimensions, View } from 'react-native'
+import { Fragment, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { AccessibilityInfo, AppState, Linking, Image as Picture, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { distance, fit, type LngLat, type Task } from '../../logic'
-import { day, NAMES_FROM, night } from '../../mapStyle'
+import { lang, tr } from '../../lang'
+import { allDone, branches, count, distance, fit, inShop, type LngLat, type Shop, type Task } from '../../logic'
+import { day, dots, NAMES_FROM, night, view } from '../../mapStyle'
 import { poiImages } from '../../poiImages'
-import { reticle, update, useApp } from '../../store'
-import { Badge, C, MapTag, showTask, Symbol, taskBadge } from '../../ui'
+import { ask, reticle, setMe, tell, useApp } from '../../store'
+import { C, Corner, MapCredit, MapTag, MapTools, parseAt, PinBadge, s, showTask, Symbol, taskBadge, useNight } from '../../ui'
 
-const TOOL = [font({ size: 20, weight: 'semibold' }), frame({ width: 54, height: 54 }), contentShape(shapes.rectangle())] // cały kwadrat reaguje na dotyk
 const RING = require('../../../assets/ring.png')
-const nameOf = (names: GeoJSON.GeoJsonProperties) => String(names?.['name:pl'] ?? names?.['name:latin'] ?? names?.name)
+const REACH = 34 // promień celownika na ekranie
+const CITY = 10 // od tego zbliżenia widać miasto, a nie cały kraj
+const nameOf = (names: GeoJSON.GeoJsonProperties) => String(names?.[`name:${lang}`] ?? names?.['name:latin'] ?? names?.name)
 const POLAND = { center: [19.4, 52] as LngLat, zoom: 5 } // zanim wiadomo, gdzie jest telefon
+/** Czytnik ekranu widzi pinezki tylko przez natywną mapę: nazwę bierze z `title` (nie ma go w typach), a pustą kopię z rogu ekranu trzeba schować. */
+const spoken = (title: string) => ({ title, accessibilityElementsHidden: true })
+const placesOf = ({ at, shops }: Pick<Task, 'at' | 'shops'>) => [...(at ? [at] : []), ...(shops ?? []).map((shop) => shop.at)]
 
 export default function MapScreen() {
   const insets = useSafeAreaInsets()
   const { height, width } = useWindowDimensions()
-  const look = useColorScheme() === 'dark' ? night : day
+  const look = useNight() ? night : day
   const state = useApp()
   const path = usePathname()
   const { id, shop: shopId, place, at: spot } = useGlobalSearchParams<{ id?: string; shop?: string; place?: string; at?: string }>()
   const aiming = path === '/add' || path === '/shop' // na środku celownik, a nie wybrane zadanie
+  const placeless = place === 'no'
   const task = path.startsWith('/task/') || aiming ? state.tasks.find((t) => t.id === id) : undefined
-  const selected = aiming ? undefined : task
+  const history = path.startsWith('/past/') ? state.history ?? [] : []
+  const selected = aiming ? undefined : task ?? history.find((t) => t.id === id)
+  const focus = path.startsWith('/task/') ? task?.shops?.find((shop) => shop.id === shopId)?.id : undefined // sklep dotknięty na mapie
   const [start] = useState(() => { const center = state.me ?? state.tasks.find((t) => t.at)?.at; return center ? { center, zoom: 12.6 } : POLAND })
+  const [ready, setReady] = useState(false) // wcześniej mapa nie przyjmuje poleceń
   const [is3d, setIs3d] = useState(false)
   const [locating, setLocating] = useState(false)
-  const [found, setFound] = useState(false)
   const [near, setNear] = useState<GeoJSON.Feature[]>([])
   const looking = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const [permission, askPermission] = Location.useForegroundPermissions({ request: true })
+  const [permission, askPermission, checkPermission] = Location.useForegroundPermissions({ request: process.env.EXPO_OS !== 'android' })
+  // iPhone pyta sam tylko za pierwszym razem, a Android pytałby po odmowie przy każdym starcie.
+  useEffect(() => { if (process.env.EXPO_OS === 'android' && permission?.status === 'undetermined') askPermission() }, [permission?.status, askPermission])
   const map = useRef<MapRef>(null)
   const camera = useRef<CameraRef>(null)
   const pitched = useRef(false)
-  const dragged = useRef(false)
+  const settled = useRef(false) // mapa skacze do użytkownika tylko raz, potem nie wyrywa mu się z ręki
+  const zoomed = useRef(start.zoom)
+  const target = useRef<{ center: LngLat; zoom: number } | undefined>(start) // dokąd mapa właśnie jedzie; na początku start, bo zaraz po zalogowaniu mapa zgłasza jeszcze środek 0,0
+  const moved = useRef(false)
+  const here = useRef(path)
+  useEffect(() => { here.current = path }, [path])
 
   // Arkusz zasłania dół ekranu, więc środkiem mapy jest środek tego, co widać nad nim.
   const covered = height * (aiming ? 0.5 : selected ? 0.44 : 0)
   const aim = { x: width / 2, y: (insets.top + height - covered) / 2 }
 
-  // Przechył idzie zawsze, żeby przerwana animacja 2D/3D nie została w połowie.
-  const move = async (center: LngLat | null, minZoom = 0, exactZoom?: number) => {
+  /** Bez `center` mapa zostaje w miejscu, a gdy właśnie gdzieś jedzie, to tam dojeżdża. Przechył idzie zawsze, żeby przerwana animacja 2D/3D nie została w połowie. */
+  const move = async (center: LngLat | null, { min = 0, zoom }: { min?: number; zoom?: number } = {}) => {
     if (!map.current) return
-    const [zoom, current, still] = await Promise.all([map.current.getZoom(), map.current.getCenter(), AccessibilityInfo.isReduceMotionEnabled()])
+    const [now, tilt, still] = await Promise.all([map.current.getCenter(), map.current.getPitch(), AccessibilityInfo.isReduceMotionEnabled()])
+    const next = { center: center ?? target.current?.center ?? (now as LngLat), zoom: zoom ?? Math.max(target.current?.zoom ?? zoomed.current, min) }
     camera.current?.easeTo({
-      center: center ?? current, zoom: exactZoom ?? Math.max(zoom, minZoom), pitch: pitched.current ? 58 : 0, bearing: pitched.current ? -18 : 0,
+      center: next.center, ...view(next.zoom, pitched.current ? 58 : 0, tilt),
       padding: { top: covered ? insets.top : 0, bottom: covered, left: 0, right: 0 }, ...(still && { duration: 0 }),
     })
+    target.current = next
+  }
+  /** Mapa tak, żeby było widać wszystkie te miejsca. */
+  const show = (places: LngLat[]) => {
+    if (places.length === 1) return move(places[0], { min: 14 })
+    const all = fit(places, width - 200, height - covered - insets.top - 130) // zapas na podpisy i przyciski po prawej
+    move(all.center, { zoom: all.zoom })
+  }
+  /** Ustawia celownik i od razu włącza miejsce w formularzu. `name` i `at` w adresie: nazwane miejsce, które jest w celowniku. */
+  const pick = (at: LngLat, name?: string, min?: number) => {
+    move(at, { min })
+    if (aiming) router.setParams({ place: 'yes', name, at: name && at.join() })
   }
 
-  useEffect(() => {
-    const shops = task?.shops ?? []
-    if (selected) {
-      const places = [...(selected.at ? [selected.at] : []), ...shops.map((s) => s.at)]
-      if (places.length === 1) move(places[0], 14)
-      else if (places.length) {
-        const all = fit(places, width - 200, height - covered - insets.top - 130) // zapas na podpisy i przyciski po prawej
-        move(all.center, 0, all.zoom)
-      }
-    }
-    else if (aiming) move((path === '/shop' ? shops.find((s) => s.id === shopId)?.at : task?.at ?? (spot && (spot.split(',').map(Number) as LngLat))) || null)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- kamera rusza tylko przy zmianie zadania albo trybu
-  }, [selected?.id, aiming])
+  const open = useEffectEvent(() => {
+    if (path === '/add' && !task && !place && (target.current?.zoom ?? zoomed.current) < CITY) router.setParams({ place: 'no' }) // inaczej nowe zadanie trafiałoby na środek kraju
+    const places = selected ? placesOf(task ?? selected) : []
+    if (places.length) show(places)
+    else move((aiming && (path === '/shop' ? task?.shops?.find((shop) => shop.id === shopId)?.at : task?.at ?? parseAt(spot))) || null)
+  })
+  useEffect(() => { if (ready) open() }, [ready, selected?.id, aiming, covered])
 
+  const found = useEffectEvent((me: LngLat) => {
+    setMe(me)
+    if (!settled.current && !selected && (!aiming || zoomed.current < CITY)) move(me, { min: 13 })
+    settled.current = true
+  })
   useEffect(() => {
-    if (permission?.granted === false) update(({ me, ...now }) => now) // bez zgody stare miejsce dawałoby złe odległości
-    if (!permission?.granted) return
-    const watch = Location.watchPositionAsync({ accuracy: Location.Accuracy.High, distanceInterval: 10 }, ({ coords }) => {
-      update((now) => ({ ...now, me: [coords.longitude, coords.latitude] }))
-      setFound(true)
-    })
-    watch.catch(() => {}) // o błędzie mówi przycisk lokalizacji, tu nikt o nią nie prosił
+    const watch = AppState.addEventListener('change', (now) => { if (now === 'active') checkPermission() }) // zgodę można zmienić w Ustawieniach, a apka działa wtedy dalej
+    return () => watch.remove()
+  }, [checkPermission])
+  useEffect(() => {
+    if (permission?.granted === false) setMe(undefined) // bez zgody stare miejsce dawałoby złe odległości
+    if (!permission?.granted || !ready) return
+    const watch = Location.watchPositionAsync({ accuracy: Location.Accuracy.High, distanceInterval: 10, mayShowUserSettingsDialog: false }, ({ coords }) => found([coords.longitude, coords.latitude]))
+    watch.catch(() => {}) // o błędzie mówi przycisk lokalizacji, tu nikt o nią nie prosił (dlatego też Android nie pokazuje przy tym okienka o dokładności)
     return () => { watch.then((w) => w.remove(), () => {}) }
-  }, [permission?.granted])
+  }, [permission?.granted, ready])
 
-  useEffect(() => {
-    if (found && state.me && !selected && !aiming && !dragged.current) move(state.me, 13)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- mapa skacze do użytkownika tylko raz, potem nie wyrywa mu się z ręki
-  }, [found])
+  const locate = async () => {
+    if (state.me) return pick(state.me, undefined, 13)
+    setLocating(true)
+    try {
+      if (!(await askPermission()).granted) {
+        return ask({ title: tr('Brak dostępu do lokalizacji'), text: tr('Włącz ją w Ustawieniach, żeby widzieć odległość do zadań.'), cancel: tr('Nie teraz'), choices: [{ label: tr('Ustawienia'), kind: 'main', run: () => Linking.openSettings() }] })
+      }
+      const { coords } = await Location.getCurrentPositionAsync()
+      const me: LngLat = [coords.longitude, coords.latitude]
+      settled.current = true
+      setMe(me); pick(me, undefined, 13)
+    } catch {
+      tell(tr('Nie udało się ustalić lokalizacji'), tr('Spróbuj jeszcze raz za chwilę.'))
+    } finally {
+      setLocating(false)
+    }
+  }
 
   useEffect(() => {
     reticle.at = async () => { const [lng, lat] = await map.current!.unproject([aim.x, aim.y]); return [lng, lat] }
+    reticle.near = () => (target.current?.zoom ?? zoomed.current) >= CITY
   })
 
-  const press = (task: Task, shop?: LngLat) => {
-    if (selected?.id === task.id || aiming) { if (shop) move(shop, 16) }
-    else if (selected) router.setParams({ id: task.id })
-    else showTask(task)
-  }
-
-  // Dotknięta nazwa sklepu albo miejsca. Najpierw dokładnie pod palcem, a dopiero potem obok, żeby nie złapać sąsiada.
-  const placeAt = async ([x, y]: PressEvent['point']) => {
-    for (const r of [1, 12]) {
+  // Dotknięta ikonka albo nazwa. Najpierw dokładnie pod palcem, a dopiero potem obok, żeby nie złapać sąsiada.
+  const placeAt = async (x: number, y: number, reach = [1, 12]) => {
+    for (const r of reach) {
       const [hit] = await map.current!.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], { layers: ['poi', 'near-name'] })
       if (hit?.geometry.type === 'Point') {
         const [lng, lat] = hit.geometry.coordinates
@@ -108,7 +142,7 @@ export default function MapScreen() {
   const nameCenter = () => {
     clearTimeout(looking.current)
     looking.current = setTimeout(async () => {
-      if (!map.current || (await map.current.getZoom()) < NAMES_FROM) return
+      if (!map.current || zoomed.current < NAMES_FROM) return
       const [[lng, lat], icons] = await Promise.all([map.current.unproject([aim.x, aim.y]), map.current.queryRenderedFeatures([[aim.x - 130, aim.y - 150], [aim.x + 130, aim.y + 150]], { layers: ['poi'] })])
       const next = icons.map(({ geometry, properties }): GeoJSON.Feature => {
         const name = nameOf(properties)
@@ -120,100 +154,116 @@ export default function MapScreen() {
     }, 350)
   }
 
-  const pressMap = async ({ point, lngLat }: PressEvent) => {
-    const hit = place === 'no' && aiming ? undefined : await placeAt(point)
-    if (aiming) {
-      move(hit?.at ?? [lngLat[0], lngLat[1]])
-      if (hit && path === '/add') router.setParams({ name: hit.name })
-    } else if (hit) {
-      const form = { pathname: '/add', params: { at: hit.at.join(), name: hit.name } } as const
+  // Po przesunięciu mapy w celowniku jest już inne miejsce, więc zmienia się też jego nazwa.
+  const aimed = async () => {
+    if (!aiming || placeless || !map.current) return
+    const hit = await placeAt(aim.x, aim.y, [1, 12, REACH])
+    const last = parseAt(spot), was = last && await map.current?.project(last)
+    if (here.current !== path) return // arkusz zdążył się zamknąć
+    if (!hit && was && Math.hypot(was[0] - aim.x, was[1] - aim.y) < REACH) return // to samo miejsce, tylko z daleka nie widać jego ikonki
+    if (hit?.name !== undefined || last) router.setParams({ name: hit?.name, at: hit?.at.join() })
+  }
+
+  const pressMap = async ({ point: [x, y], lngLat }: PressEvent) => {
+    const hit = await placeAt(x, y)
+    if (here.current !== path) return
+    if (aiming) pick(hit?.at ?? [lngLat[0], lngLat[1]], hit?.name)
+    else if (hit) {
+      const form = { pathname: '/add', params: { at: hit.at.join(), name: hit.name, place: 'yes' } } as const
       if (selected) router.replace(form)
       else router.push(form)
     } else if (selected) router.back()
   }
-
+  const pressPin = (task: Task, shop?: Shop) => {
+    if (aiming) pick(shop?.at ?? task.at!, shop?.name)
+    else if (selected?.id === task.id) {
+      router.setParams({ shop: shop?.id })
+      if (shop) move(shop.at, { min: focus === shop.id ? 16 : 0 }) // dopiero drugie dotknięcie przybliża, żeby dało się przejść do sąsiedniego sklepu
+      else show(placesOf(task))
+    } else if (selected) router.setParams({ id: task.id, shop: shop?.id })
+    else showTask(task, shop?.id)
+  }
   const toggle3d = () => {
     pitched.current = !pitched.current
     setIs3d(pitched.current)
-    move(selected?.at ?? null, pitched.current ? 15 : 0)
+    move(selected?.at ?? null, { min: pitched.current ? 15 : 0 })
   }
 
-  const locate = async () => {
-    setLocating(true)
-    try {
-      const { granted } = await askPermission()
-      if (!granted) {
-        Alert.alert('Brak dostępu do lokalizacji', 'Włącz ją w Ustawieniach, żeby widzieć odległość do zadań.', [
-          { text: 'Nie teraz', style: 'cancel' }, { text: 'Ustawienia', onPress: () => Linking.openSettings() }])
-        return
-      }
-      const { coords } = await Location.getCurrentPositionAsync()
-      const me: LngLat = [coords.longitude, coords.latitude]
-      update((now) => ({ ...now, me }))
-      move(me, 13)
-    } catch {
-      Alert.alert('Nie udało się ustalić lokalizacji', 'Spróbuj jeszcze raz za chwilę.')
-    } finally {
-      setLocating(false)
-    }
-  }
-
+  const faded = (other: Task) => !!task && !aiming && task.id !== other.id && placesOf(task).length > 1 // inne zadania nie mieszają się wtedy z jego sklepami
   return (
     <View style={[m.root, { backgroundColor: look.water }]}>
       <Map ref={map} style={StyleSheet.absoluteFill} mapStyle={look.style} logo={false} compass={false} tintColor={look.ink}
         attributionPosition={{ top: 8, left: 16 }}
-        onRegionWillChange={({ nativeEvent }) => { if (nativeEvent.userInteraction) dragged.current = true }}
-        onRegionDidChange={nameCenter} onDidFinishRenderingMapFully={nameCenter}
+        onDidFinishLoadingStyle={() => setReady(true)}
+        onRegionWillChange={({ nativeEvent }) => {
+          if (!nativeEvent.userInteraction) return
+          settled.current = moved.current = true
+          target.current = undefined
+          if (path === '/add' && place !== 'yes') router.setParams({ place: 'yes' })
+        }}
+        onRegionDidChange={({ nativeEvent }) => { zoomed.current = nativeEvent.zoom; target.current = undefined; nameCenter(); if (moved.current) aimed() }}
+        onDidFinishRenderingMapFully={() => { nameCenter(); if (moved.current) { moved.current = false; aimed() } }} // ikonki nowego miejsca mogły się dopiero wczytać
         onPress={({ nativeEvent }) => pressMap(nativeEvent)}>
         <Camera ref={camera} initialViewState={start} />
         <Images images={poiImages} />
+        <GeoJSONSource id="lines" data={{ type: 'Feature', geometry: { type: 'MultiLineString', coordinates: task && !aiming ? branches(task) : [] }, properties: {} }}><Layer {...dots} /></GeoJSONSource>
         <GeoJSONSource id="near" data={{ type: 'FeatureCollection', features: near }}><Layer {...look.names} /></GeoJSONSource>
         {is3d && <Layer {...look.buildings} />}
         {state.me && (
-          <Marker id="me" lngLat={state.me}>
-            <View accessible accessibilityLabel="Ty" style={m.me}><Text allowFontScaling={false} style={m.meText}>▲</Text></View>
+          <Marker id="me" lngLat={state.me} {...spoken(tr('Ty'))}>
+            <View style={m.meEdge}><View style={m.me}><Text allowFontScaling={false} style={m.meText}>▲</Text></View></View>
           </Marker>
         )}
-        {state.tasks.map((task) => (
-          <Fragment key={task.id}>
-            {task.at && !(path === '/add' && task.id === id) && <Pin id={task.id} at={task.at} task={task} label={task.title} tag={distance(state.me, task.at) ?? task.title} selected={task.id === selected?.id} onPress={() => press(task)} />}
-            {task.shops?.map((shop) => !(path === '/shop' && shop.id === shopId) && (
-              <Pin key={shop.id} id={shop.id} at={shop.at} task={task} shop label={`${shop.name}, ${task.title}`} tag={shop.name} selected={task.id === selected?.id} onPress={() => press(task, shop.at)} />
+        {history.map((past) => past.at && (
+          <Marker key={past.id} id={past.id} lngLat={past.at} {...spoken(tr('Wykonane: {0}', past.title))} style={{ zIndex: past.id === selected?.id ? 2 : 1 }} onPress={(event) => { event.stopPropagation(); router.setParams({ id: past.id }) }}>
+            <View style={m.box}>
+              {past.id === selected?.id && <Picture source={RING} style={m.ring} />}
+              <View style={m.past}><Symbol name="checkmark" size={16} color={C.edge} /></View>
+            </View>
+          </Marker>
+        ))}
+        {!history.length && state.tasks.map((one) => (
+          <Fragment key={one.id}>
+            {one.at && !(path === '/add' && one.id === id) && <Pin at={one.at} task={one} selected={one.id === selected?.id} ring={!focus} faded={faded(one)} onPress={() => pressPin(one)} />}
+            {one.shops?.map((shop) => !(path === '/shop' && shop.id === shopId) && (
+              <Pin key={shop.id} at={shop.at} task={one} shop={shop} selected={one.id === selected?.id} ring={focus ? focus === shop.id : !one.at} faded={faded(one)} onPress={() => pressPin(one, shop)} />
             ))}
           </Fragment>
         ))}
       </Map>
 
       <View pointerEvents="none" style={[m.scrim, { height: insets.top + 24 }]} />
-      {aiming && place !== 'no' && <View pointerEvents="none" style={[m.reticle, { left: aim.x - 34, top: aim.y - 34 }]}><Picture source={RING} style={m.reticleRing} /><View style={m.reticleDot} /></View>}
+      <MapCredit />
+      {aiming && !placeless && <View pointerEvents="none" style={[m.box, m.reticle, { left: aim.x - 34, top: aim.y - 34 }]}><Picture source={RING} style={m.ring} /><View style={m.dot} /></View>}
 
-      {/* Szkło jak w pasku na dole, trochę ciemniejsze, żeby białe ikony było widać na jasnych ulicach. */}
-      <Host matchContents colorScheme="dark" style={[m.tools, { top: insets.top + 8 }]}>
-        <VStack spacing={0} modifiers={[glassEffect({ glass: { variant: 'regular', interactive: true, tint: 'rgba(23,23,36,.3)' }, shape: 'capsule' })]}>
-          <Button onPress={locate} modifiers={[buttonStyle('plain'), disabled(locating), accessibilityLabel('Pokaż moją lokalizację')]}>
-            <Image systemName="location.fill" color="#fff" modifiers={TOOL} />
-          </Button>
-          <Button onPress={toggle3d} modifiers={[buttonStyle('plain'), accessibilityLabel(is3d ? 'Widok płaski' : 'Widok 3D')]}>
-            <Image systemName={is3d ? 'view.2d' : 'view.3d'} color="#fff" modifiers={TOOL} />
-          </Button>
-        </VStack>
-      </Host>
+      <MapTools locating={locating} is3d={is3d} style={[m.tools, { top: insets.top + 8 }]} onLocate={locate} onTilt={toggle3d} />
     </View>
   )
 }
 
-/** Duża ikonka mówi, czyje to zadanie, a mały koszyk, że to sklep z jego listy. */
-function Pin({ id, at, task, shop, label, tag, selected, onPress }: { id: string; at: LngLat; task: Task; shop?: boolean; label: string; tag: string; selected: boolean; onPress: () => void }) {
+/** Główne zadanie ma dużą pinezkę ze swoim znakiem, a sklepy z jego listy mniejsze, z koszykiem albo ptaszkiem, gdy wszystko tam kupione. Zadanie bez własnego miejsca ma dużą przy każdym sklepie, bo inaczej nie byłoby widać, czyje jest. */
+function Pin({ at, task, shop, selected, ring, faded, onPress }: { at: LngLat; task: Task; shop?: Shop; selected: boolean; ring: boolean; faded: boolean; onPress: () => void }) {
   const state = useApp()
+  const small = !!shop && !!task.at
+  const box = small ? 56 : 68 // pole razem z celownikiem
+  const things = shop ? inShop(task.items, shop.id) : [], bought = allDone(things)
+  const bags = things.length > 0 && count(things)
+  const cart = bought ? 'checkmark' : 'cart.fill'
+  const far = distance(state.me, at)
   return (
-    <Marker id={id} lngLat={at} anchor="top" offset={[0, -59]} onPress={(event) => { event.stopPropagation(); onPress() }}>{/* inaczej mapa dostaje ten sam dotyk i zamyka arkusz */}
-      <View accessible accessibilityRole="button" accessibilityLabel={[label, task.big && 'duży priorytet', distance(state.me, at)].filter(Boolean).join(', ')} style={m.pin}>
-        <View style={m.ring}>
-          {selected && <Picture source={RING} style={m.reticleRing} />}
-          <Badge {...taskBadge(task, state)} pin size={38} />
-          {shop && <View style={m.cart}><Symbol name="cart.fill" size={16} /></View>}
+    // Na miejscu stoi czubek dzióbka, a nie góra pola.
+    <Marker id={shop?.id ?? task.id} lngLat={at} anchor="top" offset={[0, small ? -48 : -59]} style={{ zIndex: (selected ? 2 : 0) + (small ? 0 : 1) }}
+      {...spoken([shop && [shop.name, bags].filter(Boolean).join(' '), task.title, task.group && tr('grupa {0}', task.group.name), task.fresh && tr('nowe'), task.big && tr('duży priorytet'), far].filter(Boolean).join(', '))}
+      onPress={(event) => { event.stopPropagation(); onPress() }}>{/* inaczej mapa dostaje ten sam dotyk i zamyka arkusz */}
+      <View style={[m.pin, { width: selected ? 160 : box }, faded && m.faded]}>
+        <View style={[m.box, { width: box, height: box }]}>
+          {selected && ring && <Picture source={RING} style={[m.ring, { width: box, height: box }]} />}
+          {small ? <PinBadge text="" icon={cart} big={task.big} size={30} /> : <PinBadge {...taskBadge(task, state, false)} />}
+          {!small && task.group && <Corner icon="person.2.fill" size={30} style={m.right} />}
+          {!small && shop && (bought || task.icon !== 'cart.fill') && <Corner icon={cart} size={30} style={task.group ? m.left : m.right} />}
         </View>
-        <MapTag>{tag}</MapTag>
+        {/* podpis ma tylko wybrana pinezka, inaczej nachodzą na siebie */}
+        {selected && <View style={m.tag}><MapTag>{shop?.name.toUpperCase() ?? far ?? task.title.toUpperCase()}</MapTag>{bags && <MapTag>{bags}</MapTag>}</View>}
       </View>
     </Marker>
   )
@@ -221,14 +271,19 @@ function Pin({ id, at, task, shop, label, tag, selected, onPress }: { id: string
 
 const m = StyleSheet.create({
   root: { flex: 1 },
-  me: { width: 32, height: 32, borderRadius: 16, backgroundColor: C.dark, borderWidth: 2, borderColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  meEdge: { width: 35, height: 35, borderRadius: 17.5, backgroundColor: '#0e0d13', alignItems: 'center', justifyContent: 'center' },
+  me: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#15161d', borderWidth: 2, borderColor: '#3b3e49', alignItems: 'center', justifyContent: 'center' },
   meText: { color: '#fff', fontSize: 13 },
-  pin: { width: 110, alignItems: 'center' },
-  ring: { width: 68, height: 68, alignItems: 'center', justifyContent: 'center' }, // czubek dzióbka jest 59 od góry i to on stoi na miejscu
-  cart: { position: 'absolute', right: -4, bottom: 5, width: 30, height: 30, borderRadius: 15, backgroundColor: C.dark, borderWidth: 2, borderColor: '#fff', alignItems: 'center', justifyContent: 'center' },
-  reticle: { position: 'absolute', width: 68, height: 68, alignItems: 'center', justifyContent: 'center' },
-  reticleRing: { position: 'absolute', width: 68, height: 68 },
-  reticleDot: { position: 'absolute', width: 8, height: 8, borderRadius: 4, backgroundColor: C.pink, borderWidth: 1, borderColor: C.dark },
+  box: { width: 68, height: 68, alignItems: 'center', justifyContent: 'center' },
+  ring: { position: 'absolute', width: 68, height: 68 },
+  reticle: { position: 'absolute' },
+  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: C.pink, borderWidth: 1, borderColor: C.dark },
+  past: { width: 32, height: 32, borderRadius: 16, backgroundColor: C.mapPink, borderWidth: 2, borderColor: C.edge, alignItems: 'center', justifyContent: 'center' },
+  pin: { alignItems: 'center' },
+  faded: { opacity: 0.35 },
+  right: { position: 'absolute', right: -4, bottom: 5, borderWidth: 2 },
+  left: { position: 'absolute', left: -4, bottom: 5, borderWidth: 2 },
+  tag: { ...s.inline, gap: 2, maxWidth: 160 },
   scrim: { position: 'absolute', top: 0, left: 0, right: 0, backgroundImage: 'linear-gradient(180deg, rgba(23,23,36,.6) 0%, rgba(23,23,36,0) 100%)' }, // czytelny zegar i bateria
   tools: { position: 'absolute', right: 21 }, // równo z plusem na dole
 })

@@ -1,57 +1,73 @@
-import { requireNativeModule } from 'expo'
-import * as Location from 'expo-location'
 import * as Notifications from 'expo-notifications'
 import { useFocusEffect } from 'expo-router'
 import { useCallback, useState } from 'react'
-import { Alert, AppState, Linking } from 'react-native'
-import type { Nearby, Reminder } from './logic'
-
-const Near = requireNativeModule<{ schedule(id: string, title: string, body: string, lng: number, lat: number, radius: number): Promise<void> }>('Near')
-const RADIUS = 200 // metry; przy mniejszym kole iPhone potrafi nie zauważyć wejścia
+import { AppState, Linking } from 'react-native'
+import { nearby, reminders, type Call } from './alerts'
+import { tr } from './lang'
+import { askPlaceAccess, placeAccess, watchPlaces } from './near'
+import { alerts, ask, getState } from './store'
 
 // Bez tego iPhone nie pokazuje powiadomienia, gdy apka jest akurat otwarta.
 Notifications.setNotificationHandler({
   handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }),
 })
 
+const CHANNEL = 'zadania', android = process.env.EXPO_OS === 'android'
+// Android wymaga kanału, zanim w ogóle zapyta o zgodę. Nazwę widać w ustawieniach telefonu.
+// eslint-disable-next-line import/namespace -- stała jest, tylko lint nie widzi eksportu z tej biblioteki
+if (android) Notifications.setNotificationChannelAsync(CHANNEL, { name: tr('Zadania'), importance: Notifications.AndroidImportance.HIGH, lightColor: '#ff86ae' })
+
 let queue: Promise<unknown> = Promise.resolve()
-let last: [Reminder[], Nearby[]] = [[], []]
 /** Układa przypomnienia od nowa przy każdej zmianie zadań, więc skończone i usunięte same znikają. Po kolei, żeby dwie zmiany się nie przeplotły. */
-export const syncReminders = (list: Reminder[], places: Nearby[]) => {
-  last = [list, places]
-  queue = queue.then(async () => {
-    await Notifications.cancelAllScheduledNotificationsAsync()
-    if (!(await Notifications.getPermissionsAsync()).granted) return // bez zgody iPhone odrzuca przypomnienia
-    for (const { id, title, body, at } of list) {
-      await Notifications.scheduleNotificationAsync({ identifier: id, content: { title, body, sound: true }, trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at } })
+export const syncReminders = () => queue = queue.then(async () => {
+  await Notifications.cancelAllScheduledNotificationsAsync()
+  if (!(await Notifications.getPermissionsAsync()).granted) return watchPlaces([]) // bez zgody iPhone odrzuca przypomnienia
+  for (const { id, title, body, at } of reminders(getState(), alerts.get(), Date.now())) {
+    await Notifications.scheduleNotificationAsync({ identifier: id, content: { title, body, sound: true }, trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, channelId: CHANNEL } })
+  }
+  await watchPlaces(nearby(getState(), alerts.get()))
+}).catch((error) => console.warn('Nie udało się ustawić przypomnień', error))
+
+const TOLD = 'grand-favor-powiadomione'
+let telling: Promise<unknown> = Promise.resolve()
+/** Daje znać o tym, co doszło od ostatniego razu. W otwartej apce nowości widać i tak, więc wtedy tylko je zapamiętuje. Po kolei, żeby dwa pobrania naraz nie powtórzyły tej samej wieści. */
+export const announce = (all: Call[]) => telling = telling.then(async () => {
+  const told: string[] = JSON.parse(localStorage.getItem(TOLD) ?? '[]')
+  for (const id of told) if (!all.some((call) => call.id === id)) Notifications.dismissNotificationAsync(id).catch(() => {}) // obejrzane znika też z centrum powiadomień
+  if (AppState.currentState !== 'active') await new Promise((next) => setTimeout(next, 1000)) // otwierana właśnie apka dostaje zaległe wieści, zanim iPhone uzna ją za otwartą
+  if (AppState.currentState !== 'active') {
+    await syncReminders()
+    for (const { id, title, body } of all) {
+      if (!told.includes(id)) await Notifications.scheduleNotificationAsync({ identifier: id, content: { title, body, sound: true }, trigger: android ? { channelId: CHANNEL } : null }).catch(() => {}) // bez zgody iPhone je odrzuca
     }
-    for (const { id, title, body, at } of places) await Near.schedule(id, title, body, at[0], at[1], RADIUS)
-  }).catch((error) => console.warn('Nie udało się ustawić przypomnień', error))
-}
+  }
+  localStorage.setItem(TOLD, JSON.stringify(all.map((call) => call.id))) // na końcu, bo iPhone może zamknąć apkę w połowie, a wtedy następne sprawdzenie ma spróbować znowu
+}).catch((error) => console.warn('Nie udało się dać znać o nowościach', error))
 
 /** `place`: przypomnienie w pobliżu potrzebuje też lokalizacji. */
 export async function allowReminders(place = false) {
-  const alerts = (await Notifications.requestPermissionsAsync()).granted
-  const granted = alerts && (!place || (await Location.requestForegroundPermissionsAsync()).granted)
-  syncReminders(...last) // bez zgody nic się wcześniej nie zapisało
-  if (!granted) {
-    Alert.alert(alerts ? 'Lokalizacja jest wyłączona' : 'Powiadomienia są wyłączone', 'Włącz w Ustawieniach, żeby dostać przypomnienie.', [
-      { text: 'Nie teraz', style: 'cancel' }, { text: 'Ustawienia', onPress: () => Linking.openSettings() }])
+  const allowed = (await Notifications.requestPermissionsAsync()).granted
+  const location = allowed && place ? await askPlaceAccess() : undefined
+  const granted = allowed && (!location || location.exact)
+  syncReminders() // bez zgody nic się wcześniej nie zapisało
+  if (!granted && !location?.refused) {
+    ask({ title: location?.granted ? tr('Dokładne położenie jest wyłączone') : allowed ? tr('Lokalizacja jest wyłączona') : tr('Powiadomienia są wyłączone'), text: tr('Włącz w Ustawieniach, żeby dostać przypomnienie.'), cancel: tr('Nie teraz'),
+      choices: [{ label: tr('Ustawienia'), kind: 'main', run: () => Linking.openSettings() }] })
   }
   return granted
 }
 
-/** Czy brak zgody blokuje przypomnienia. Sprawdza też po powrocie z Ustawień. */
-export function useBlocked(place: boolean) {
-  const [blocked, setBlocked] = useState(false)
+/** Czy przypomnienia mają potrzebne zgody. Sprawdza też po powrocie z Ustawień. */
+export function useAllowed() {
+  const [allowed, setAllowed] = useState({ time: false, place: false })
   useFocusEffect(useCallback(() => {
     const check = async () => {
-      const [alerts, location] = await Promise.all([Notifications.getPermissionsAsync(), Location.getForegroundPermissionsAsync()])
-      setBlocked(!alerts.granted || (place && !location.granted))
+      const [notes, location] = await Promise.all([Notifications.getPermissionsAsync(), placeAccess()])
+      setAllowed({ time: notes.granted, place: notes.granted && location.exact })
     }
     check()
     const watch = AppState.addEventListener('change', check)
     return () => watch.remove()
-  }, [place]))
-  return blocked
+  }, []))
+  return allowed
 }

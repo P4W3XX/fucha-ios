@@ -1,30 +1,23 @@
-import { router, Stack } from 'expo-router'
-import { Fragment } from 'react'
-import { ScrollView, StyleSheet, Text } from 'react-native'
+import { StyleSheet, View } from 'react-native'
+import { tr } from '../lang'
 import { PRIVACY, PRIVACY_DATE } from '../privacy'
-import { C, s } from '../ui'
+import { C, Page, s, SheetClose, Txt } from '../ui'
 
 export default function Privacy() {
   return (
     <>
-      <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Button icon="checkmark" tintColor={C.pink} accessibilityLabel="Gotowe" onPress={() => router.back()} />
-      </Stack.Toolbar>
-      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={p.page}>
+      <SheetClose title={tr('Prywatność')} />
+      <Page>
         {PRIVACY.map(([title, text]) => (
-          <Fragment key={title}>
-            <Text accessibilityRole="header" style={p.title}>{title}</Text>
-            <Text style={[s.body, p.text]}>{text}</Text>
-          </Fragment>
+          <View key={title} style={p.part}>
+            <Txt accessibilityRole="header" style={s.bold}>{tr(title)}</Txt>
+            <Txt selectable style={{ color: C.dim }}>{tr(text)}</Txt>
+          </View>
         ))}
-        <Text style={[s.sub, p.title]}>Obowiązuje od {PRIVACY_DATE}</Text>
-      </ScrollView>
+        <Txt style={[s.sub, p.part]}>{tr('Obowiązuje od')} {tr(PRIVACY_DATE)}</Txt>
+      </Page>
     </>
   )
 }
 
-const p = StyleSheet.create({
-  page: { paddingHorizontal: 24, paddingBottom: 40 },
-  title: { fontSize: 17, fontWeight: '600', color: C.text, marginTop: 24, marginBottom: 4 },
-  text: { lineHeight: 24, color: C.dim },
-})
+const p = StyleSheet.create({ part: { paddingHorizontal: 8, marginBottom: 20 } })

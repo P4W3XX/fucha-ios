@@ -1,0 +1,7 @@
+{
+  "ios": {
+    "NSLocationWhenInUseUsageDescription": "Grand Favor pokazuje, jak daleko masz do zadań, i przypomina o nich, gdy jesteś blisko.",
+    "NSLocationAlwaysAndWhenInUseUsageDescription": "Grand Favor pokazuje, jak daleko masz do zadań, i przypomina o nich, gdy jesteś blisko.",
+    "NSLocationAlwaysUsageDescription": "Grand Favor pokazuje, jak daleko masz do zadań, i przypomina o nich, gdy jesteś blisko."
+  }
+}
