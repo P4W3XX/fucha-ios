@@ -34,7 +34,7 @@ let telling: Promise<unknown> = Promise.resolve()
 export const announce = (all: Call[]) => telling = telling.then(async () => {
   const told: string[] = JSON.parse(localStorage.getItem(TOLD) ?? '[]')
   for (const id of told) if (!all.some((call) => call.id === id)) Notifications.dismissNotificationAsync(id).catch(() => {}) // obejrzane znika też z centrum powiadomień
-  if (AppState.currentState !== 'active') await new Promise((next) => setTimeout(next, 1000)) // otwierana właśnie apka dostaje zaległe wieści, zanim iPhone uzna ją za otwartą
+  if (!android && AppState.currentState !== 'active') await new Promise((next) => setTimeout(next, 1000)) // otwierana właśnie apka dostaje zaległe wieści, zanim iPhone uzna ją za otwartą, a Android w schowanej apce wstrzymuje odliczanie
   if (AppState.currentState !== 'active') {
     await syncReminders()
     for (const { id, title, body } of all) {

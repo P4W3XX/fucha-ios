@@ -40,7 +40,7 @@ export default function TaskSheet() {
   }, [gone])
   const fresh = current?.fresh && current.id
   useEffect(() => { if (fresh) openTask(fresh) }, [fresh])
-  if (!task) return <Gone />
+  if (!task) return <><Gone /><SheetFoot /></> // pusty dół, bo na Androidzie zostałyby stare przyciski
   const name = (id?: string | null) => state.people.find((p) => p.id === id)?.name
   const fan = name(task.fan), doer = state.people.find((p) => p.id === task.doer)
   return (

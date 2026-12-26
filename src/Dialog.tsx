@@ -1,6 +1,6 @@
 import { router } from 'expo-router'
-import { useEffect, useEffectEvent, useRef } from 'react'
-import { KeyboardAvoidingView, Pressable, StyleSheet, TextInput, View, type TextInputInstance } from 'react-native'
+import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from 'react'
+import { AppState, KeyboardAvoidingView, Pressable, StyleSheet, TextInput, View, type TextInputInstance } from 'react-native'
 import { news, readNews } from './cloud'
 import { tr } from './lang'
 import { ask, getState, question, type Choice } from './store'
@@ -40,11 +40,13 @@ const DialogButton = ({ label, kind, quiet, whole, onPress }: { label: string; k
 )
 
 const NEWS = { done: tr('Zadanie wykonane'), refused: tr('Zadanie odrzucone') }
+const watchApp = (changed: () => void) => { const watch = AppState.addEventListener('change', changed); return () => watch.remove() }
 /** Co zrobili znajomi. O wykonanych i odrzuconych zadaniach mówi okienko, a nowe mają kółko, dopóki ktoś ich nie otworzy. */
 export function News() {
   const list = news.use().flatMap(({ kind, ...rest }) => (kind === 'new' ? [] : [{ ...rest, kind }]))
   const some = list.length > 0
   const busy = !!question.use()
+  const seen = useSyncExternalStore(watchApp, () => AppState.currentState === 'active') // w schowanej apce okienko oznaczyłoby wieść jako przeczytaną i skasowało powiadomienie
   const show = useEffectEvent(() => {
     const [one] = list
     const alone = list.length === 1
@@ -55,7 +57,7 @@ export function News() {
     })
     readNews(list.map((n) => n.id))
   })
-  useEffect(() => { if (some && !busy) show() }, [some, busy])
+  useEffect(() => { if (some && !busy && seen) show() }, [some, busy, seen])
   return null
 }
 
